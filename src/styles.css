@@ -46,3 +46,10 @@ tr.now { background: var(--live); color: var(--deep); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .win, .react-flow__edge.animated path { animation: none !important; } }
 aside > .card:first-of-type { margin-top: 12px; }
 .tutor { border-left: 4px solid var(--live); background: var(--mask); padding: 10px; line-height: 1.45; }
+.chip { min-width: 110px; display: grid; place-items: center; background: #111; border: 2px solid var(--silk); border-radius: 6px; padding: 0 30px; }
+.chip span { position: absolute; top: -5px; font-size: 11px; pointer-events: none; }
+.chip span.i { left: 12px; } .chip span.o { right: 12px; }
+.mine { display: grid; position: relative; }
+.mine .x { position: absolute; top: -4px; right: -4px; min-width: 0; padding: 0 6px; cursor: pointer; }
+input { font: inherit; width: 100%; padding: 7px; margin-bottom: 6px; background: var(--mask); color: var(--silk); border: 1.5px solid var(--gold); border-radius: 6px; }
+button:disabled { opacity: .5; cursor: default; }

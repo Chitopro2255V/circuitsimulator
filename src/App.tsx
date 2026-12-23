@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, Panel, addEdge, useNodesState, useEdgesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { CHALLENGES, type Challenge } from './challenges';
-import { evaluate, truthTable, type Kind, type Values } from './engine';
+import { evaluate, truthTable, type Chip, type Gate, type Kind, type Values } from './engine';
 import { nodeTypes, GateSymbol, NAMES, ValuesContext, type CircuitNode } from './nodes';
 
 const node = (id: string, type: Kind, x: number, y: number): CircuitNode => ({ id, type, position: { x, y }, data: {} });
@@ -9,7 +9,7 @@ const edge = (source: string, target: string, targetHandle: string): Edge => ({ 
 
 function load(): { nodes: CircuitNode[]; edges: Edge[] } {
   try {
-    if (location.hash.length > 1) return JSON.parse(atob(location.hash.slice(1)));
+    if (location.hash.length > 1) return JSON.parse(decodeURIComponent(atob(location.hash.slice(1))));
   } catch { /* enlace dañado: usamos el ejemplo */ }
   return {
     nodes: [node('s1', 'switch', 0, 0), node('s2', 'switch', 0, 130), node('g', 'and', 220, 65), node('l', 'led', 440, 68)],
@@ -17,6 +17,12 @@ function load(): { nodes: CircuitNode[]; edges: Edge[] } {
   };
 }
 const initial = load();
+
+const kindsIn = (gates: Gate[]): Kind[] => gates.flatMap(g => g.chip ? kindsIn(g.chip.gates) : [g.kind]);
+
+function loadChips(): Chip[] {
+  try { return JSON.parse(localStorage.getItem('chips') ?? '[]'); } catch { return []; }
+}
 
 function loadSolved(): string[] {
   try { return JSON.parse(localStorage.getItem('solved') ?? '[]'); } catch { return []; }
@@ -29,7 +35,7 @@ export default function App() {
   const previous = useRef<Values>({});
 
   const { values, stable } = useMemo(() => evaluate(
-    nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on })), edges, previous.current), [nodes, edges]);
+    nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on, chip: n.data.chip })), edges, previous.current), [nodes, edges]);
   previous.current = values;
 
   // Interruptores (A, B…) y LEDs (Q1, Q2…) se nombran de arriba hacia abajo.
@@ -39,7 +45,7 @@ export default function App() {
     ...inputs.map((id, i) => [id, String.fromCharCode(65 + i)]),
     ...outputs.map((id, i) => [id, `Q${i + 1}`]),
   ]);
-  const gates = nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on }));
+  const gates = nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on, chip: n.data.chip }));
   const table = inputs.length && inputs.length <= 4 && outputs.length ? truthTable(gates, edges, inputs, outputs) : null;
 
   const [challenge, setChallenge] = useState<Challenge | null>(null);
@@ -58,7 +64,7 @@ export default function App() {
   const sameShape = !!challenge && inputs.length === challenge.inputs && outputs.length === challenge.outputs;
   const passed = sameShape && table
     ? table.filter(r => challenge!.solve(r.in).every((v, i) => v === r.out[i])).length : 0;
-  const banned = challenge && nodes.some(n => !['switch', 'led', ...challenge.allowed].includes(n.type!));
+  const banned = challenge && kindsIn(gates).some(k => !['switch', 'led', ...challenge.allowed].includes(k));
   const solved = !!table && sameShape && !banned && passed === table.length;
 
   // Cada entrada acepta un solo cable: el nuevo reemplaza al anterior.
@@ -83,8 +89,8 @@ export default function App() {
     setAnswer('');
     try {
       const r = await fetch('/api/explain', { method: 'POST', body: JSON.stringify({
-        gates: [...nodes].sort((a, b) => a.position.y - b.position.y).map(n => ({ id: n.id, kind: n.type })),
-        wires: edges.map(({ source, target, targetHandle }) => ({ source, target, targetHandle })),
+        gates: [...nodes].sort((a, b) => a.position.y - b.position.y).map(n => ({ id: n.id, kind: n.type, chip: n.data.chip })),
+        wires: edges.map(({ source, sourceHandle, target, targetHandle }) => ({ source, sourceHandle, target, targetHandle })),
         challenge: challenge?.title,
       }) });
       const data = await r.json();
@@ -95,14 +101,15 @@ export default function App() {
   };
 
   const share = async () => {
-    location.hash = btoa(JSON.stringify({
+    location.hash = btoa(encodeURIComponent(JSON.stringify({
       nodes: nodes.map(({ id, type, position, data }) => ({ id, type, position, data })), edges,
-    }));
+    })));
     await navigator.clipboard.writeText(location.href);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const signal = (e: Edge) => e.sourceHandle ? `${e.source}:${e.sourceHandle}` : e.source;
   const [done, setDone] = useState(loadSolved);
   useEffect(() => {
     if (!solved || !challenge || done.includes(challenge.title)) return;
@@ -111,7 +118,26 @@ export default function App() {
     try { localStorage.setItem('solved', JSON.stringify(next)); } catch { /* sin almacenamiento */ }
   }, [solved, challenge, done]);
 
-  const parts = (Object.keys(NAMES) as Kind[]).filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k));
+  const [chips, setChips] = useState(loadChips);
+  const [chipName, setChipName] = useState('');
+  const storeChips = (next: Chip[]) => {
+    setChips(next);
+    try { localStorage.setItem('chips', JSON.stringify(next)); } catch { /* sin almacenamiento */ }
+  };
+  const saveChip = () => {
+    const name = chipName.trim();
+    storeChips([...chips.filter(c => c.name !== name), {
+      name, inputs, outputs,
+      gates: gates.map(({ id, kind, chip }) => ({ id, kind, chip })),
+      wires: edges.map(({ source, sourceHandle, target, targetHandle }) => ({ source, sourceHandle, target, targetHandle })),
+    }]);
+    setChipName('');
+  };
+  const addChip = (chip: Chip) => setNodes(ns => [...ns,
+    { ...node(crypto.randomUUID(), 'chip', 150 + Math.random() * 150, 150 + Math.random() * 150), data: { chip } }]);
+  const usable = chips.filter(c => !challenge || kindsIn(c.gates).every(k => ['switch', 'led', ...challenge.allowed].includes(k)));
+
+  const parts = (Object.keys(NAMES) as Kind[]).filter(k => k !== 'chip').filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k));
 
   return (
     <ValuesContext.Provider value={{ values, labels }}>
@@ -128,8 +154,14 @@ export default function App() {
               <GateSymbol kind={k} />{NAMES[k]}
             </button>
           ))}
+          {usable.map(c => (
+            <div key={c.name} className="mine">
+              <button onClick={() => addChip(c)}><GateSymbol kind="chip" />{c.name}</button>
+              <button className="x" aria-label={`Borrar chip ${c.name}`} onClick={() => storeChips(chips.filter(x => x !== c))}>×</button>
+            </div>
+          ))}
         </nav>
-        <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, animated: !!values[e.source], className: values[e.source] ? 'live' : '' }))}
+        <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, animated: !!values[signal(e)], className: values[signal(e)] ? 'live' : '' }))}
           nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
           deleteKeyCode={['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
@@ -139,6 +171,9 @@ export default function App() {
           {!stable && <Panel position="bottom-center" className="win warn">Este circuito oscila: revisa los bucles.</Panel>}
         </ReactFlow>
         <aside>
+          <h2>Crear chip</h2>
+          <input value={chipName} maxLength={16} placeholder="Nombre, ej. Sumador" onChange={e => setChipName(e.target.value)} />
+          <button className="card" onClick={saveChip} disabled={!chipName.trim() || !inputs.length || !outputs.length}>Guardar este circuito como chip</button>
           {challenge && <>
             <p>{challenge.goal}</p>
             <p>{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`

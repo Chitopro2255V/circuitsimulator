@@ -30,3 +30,17 @@ describe('evaluate', () => {
     expect(evaluate(gates(false), wires, first).values.q).toBe(true);
   });
 });
+
+it('evalúa chips dentro de chips', () => {
+  const not: Gate = { id: 'n', kind: 'not' };
+  const inv = { name: 'inv', inputs: ['x'], outputs: ['l'], gates: [{ id: 'x', kind: 'switch' as const }, not, { id: 'l', kind: 'led' as const }],
+    wires: [w('x', 'n'), w('n', 'l')] };
+  const pins = (source: string, target: string): Wire => ({ source, target, sourceHandle: 'o0', targetHandle: 'i0' });
+  const double = { ...inv, gates: [inv.gates[0], { id: 'p', kind: 'chip' as const, chip: inv }, { id: 'q', kind: 'chip' as const, chip: inv }, inv.gates[2]],
+    wires: [{ source: 'x', target: 'p', targetHandle: 'i0' }, pins('p', 'q'), { source: 'q', sourceHandle: 'o0', target: 'l', targetHandle: 'a' }] };
+  for (const on of [false, true]) {
+    const { values } = evaluate([{ id: 's', kind: 'switch', on }, { id: 'c', kind: 'chip', chip: double }],
+      [{ source: 's', target: 'c', targetHandle: 'i0' }]);
+    expect(values['c:o0']).toBe(on);
+  }
+});
