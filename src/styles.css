@@ -44,3 +44,5 @@ tr.now { background: var(--live); color: var(--deep); font-weight: 700; }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.12); } }
 @media (max-width: 800px) { .layout { flex-direction: column; } nav { flex-direction: row; } aside { width: auto; height: 34%; border-left: 0; border-top: 3px solid var(--gold); } }
 @media (prefers-reduced-motion: reduce) { .win, .react-flow__edge.animated path { animation: none !important; } }
+aside > .card:first-of-type { margin-top: 12px; }
+.tutor { border-left: 4px solid var(--live); background: var(--mask); padding: 10px; line-height: 1.45; }

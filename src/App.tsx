@@ -45,6 +45,7 @@ export default function App() {
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const start = (c: Challenge | null) => {
     setChallenge(c);
+    setAnswer('');
     if (!c) return;
     previous.current = {};
     setEdges([]);
@@ -73,6 +74,24 @@ export default function App() {
     if (!flow || !(kind in NAMES)) return;
     const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     setNodes(ns => [...ns, node(crypto.randomUUID(), kind, p.x - 43, p.y - 30)]);
+  };
+
+  const [answer, setAnswer] = useState('');
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    setAnswer('');
+    try {
+      const r = await fetch('/api/explain', { method: 'POST', body: JSON.stringify({
+        gates: [...nodes].sort((a, b) => a.position.y - b.position.y).map(n => ({ id: n.id, kind: n.type })),
+        wires: edges.map(({ source, target, targetHandle }) => ({ source, target, targetHandle })),
+        challenge: challenge?.title,
+      }) });
+      const data = await r.json();
+      setAnswer(data.text ?? data.error);
+    } catch {
+      setAnswer('No se pudo contactar al tutor. Intenta de nuevo.');
+    } finally { setAsking(false); }
   };
 
   const share = async () => {
@@ -120,6 +139,16 @@ export default function App() {
           {!stable && <Panel position="bottom-center" className="win warn">Este circuito oscila: revisa los bucles.</Panel>}
         </ReactFlow>
         <aside>
+          {challenge && <>
+            <p>{challenge.goal}</p>
+            <p>{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
+              : banned ? 'Hay una compuerta no permitida.' : `${passed} de ${table!.length} casos correctos.`}</p>
+            {sameShape && <progress value={banned ? 0 : passed} max={table!.length} />}
+          </>}
+          <button className="card" onClick={ask} disabled={asking || !nodes.length}>
+            {asking ? 'Pensando…' : challenge ? 'Pedir una pista' : 'Explicar mi circuito'}
+          </button>
+          {answer && <p className="tutor" role="status">{answer}</p>}
           <h2>Retos</h2>
           <button className={`card ${challenge ? '' : 'sel'}`} onClick={() => start(null)}>Modo libre</button>
           {CHALLENGES.map(c => (
@@ -127,12 +156,6 @@ export default function App() {
               {c.title}{done.includes(c.title) && <em>Superado</em>}
             </button>
           ))}
-          {challenge && <>
-            <p>{challenge.goal}</p>
-            <p>{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
-              : banned ? 'Hay una compuerta no permitida.' : `${passed} de ${table!.length} casos correctos.`}</p>
-            {sameShape && <progress value={banned ? 0 : passed} max={table!.length} />}
-          </>}
         <h2>Tabla de verdad</h2>
         {table ? (
           <table>
