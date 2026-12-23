@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ReactFlow, Background, Controls, Panel, addEdge, useNodesState, useEdgesState, type Connection, type Edge } from '@xyflow/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactFlow, Background, Controls, Panel, addEdge, useNodesState, useEdgesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { CHALLENGES, type Challenge } from './challenges';
 import { evaluate, truthTable, type Kind, type Values } from './engine';
-import { nodeTypes, NAMES, ValuesContext, type CircuitNode } from './nodes';
+import { nodeTypes, GateSymbol, NAMES, ValuesContext, type CircuitNode } from './nodes';
 
 const node = (id: string, type: Kind, x: number, y: number): CircuitNode => ({ id, type, position: { x, y }, data: {} });
 const edge = (source: string, target: string, targetHandle: string): Edge => ({ id: `${source}-${target}-${targetHandle}`, source, target, targetHandle });
@@ -17,6 +17,10 @@ function load(): { nodes: CircuitNode[]; edges: Edge[] } {
   };
 }
 const initial = load();
+
+function loadSolved(): string[] {
+  try { return JSON.parse(localStorage.getItem('solved') ?? '[]'); } catch { return []; }
+}
 
 export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState<CircuitNode>(initial.nodes);
@@ -62,6 +66,15 @@ export default function App() {
 
   const add = (kind: Kind) => setNodes(ns => [...ns, node(crypto.randomUUID(), kind, 100 + Math.random() * 200, 200 + Math.random() * 100)]);
 
+  const [flow, setFlow] = useState<ReactFlowInstance<CircuitNode, Edge>>();
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const kind = e.dataTransfer.getData('kind') as Kind;
+    if (!flow || !(kind in NAMES)) return;
+    const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    setNodes(ns => [...ns, node(crypto.randomUUID(), kind, p.x - 43, p.y - 30)]);
+  };
+
   const share = async () => {
     location.hash = btoa(JSON.stringify({
       nodes: nodes.map(({ id, type, position, data }) => ({ id, type, position, data })), edges,
@@ -71,34 +84,55 @@ export default function App() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const [done, setDone] = useState(loadSolved);
+  useEffect(() => {
+    if (!solved || !challenge || done.includes(challenge.title)) return;
+    const next = [...done, challenge.title];
+    setDone(next);
+    try { localStorage.setItem('solved', JSON.stringify(next)); } catch { /* sin almacenamiento */ }
+  }, [solved, challenge, done]);
+
+  const parts = (Object.keys(NAMES) as Kind[]).filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k));
+
   return (
     <ValuesContext.Provider value={{ values, labels }}>
+      <header>
+        <h1>Laboratorio lógico</h1>
+        <span>{done.length} de {CHALLENGES.length} retos superados</span>
+        <button onClick={() => { setNodes([]); setEdges([]); }}>Vaciar</button>
+        <button onClick={share}>{copied ? 'Enlace copiado' : 'Compartir'}</button>
+      </header>
       <div className="layout">
-      <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, className: values[e.source] ? 'live' : '' }))}
-        nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
-        onConnect={onConnect} deleteKeyCode={['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.2 }}>
-        <Background gap={20} />
-        <Controls />
-        <Panel position="top-left" className="toolbar">
-          {(Object.keys(NAMES) as Kind[]).filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k)).map(k => <button key={k} onClick={() => add(k)}>+ {NAMES[k]}</button>)}
-          <button onClick={() => { setNodes([]); setEdges([]); }}>Vaciar</button>
-          <button onClick={share}>{copied ? 'Enlace copiado' : 'Compartir'}</button>
-        </Panel>
-        {!stable && <Panel position="bottom-center" className="warn">Este circuito oscila: revisa las conexiones en bucle.</Panel>}
-      </ReactFlow>
-      <aside>
-        <h2>Retos</h2>
-        <select value={challenge?.title ?? ''} onChange={e => start(CHALLENGES.find(c => c.title === e.target.value) ?? null)}>
-          <option value="">Modo libre</option>
-          {CHALLENGES.map(c => <option key={c.title}>{c.title}</option>)}
-        </select>
-        {challenge && <>
-          <p>{challenge.goal} Permitido: {challenge.allowed.map(k => NAMES[k]).join(', ')}.</p>
-          <p className={solved ? 'ok' : ''}>{solved ? '¡Reto superado!'
-            : !sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
-            : banned ? 'Hay una compuerta no permitida.'
-            : `${passed} de ${table!.length} casos correctos.`}</p>
-        </>}
+        <nav aria-label="Componentes">
+          {parts.map(k => (
+            <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
+              <GateSymbol kind={k} />{NAMES[k]}
+            </button>
+          ))}
+        </nav>
+        <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, animated: !!values[e.source], className: values[e.source] ? 'live' : '' }))}
+          nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+          onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
+          deleteKeyCode={['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
+          <Background gap={24} size={3} color="#2f6b55" />
+          <Controls />
+          {solved && <Panel position="top-center" className="win">¡Reto superado!</Panel>}
+          {!stable && <Panel position="bottom-center" className="win warn">Este circuito oscila: revisa los bucles.</Panel>}
+        </ReactFlow>
+        <aside>
+          <h2>Retos</h2>
+          <button className={`card ${challenge ? '' : 'sel'}`} onClick={() => start(null)}>Modo libre</button>
+          {CHALLENGES.map(c => (
+            <button key={c.title} className={`card ${challenge === c ? 'sel' : ''}`} onClick={() => start(c)}>
+              {c.title}{done.includes(c.title) && <em>Superado</em>}
+            </button>
+          ))}
+          {challenge && <>
+            <p>{challenge.goal}</p>
+            <p>{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
+              : banned ? 'Hay una compuerta no permitida.' : `${passed} de ${table!.length} casos correctos.`}</p>
+            {sameShape && <progress value={banned ? 0 : passed} max={table!.length} />}
+          </>}
         <h2>Tabla de verdad</h2>
         {table ? (
           <table>

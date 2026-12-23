@@ -1,27 +1,46 @@
-:root { --paper: #f4f7f9; --ink: #17303f; --wire: #8a9aa5; --live: #e8590c; font-family: system-ui, sans-serif; }
-html, body, #root { height: 100%; margin: 0; background: var(--paper); color: var(--ink); }
-button { font: inherit; color: var(--ink); background: #fff; border: 1.5px solid var(--ink); border-radius: 4px; padding: 6px 10px; cursor: pointer; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
-.gate { min-width: 72px; height: 56px; display: grid; place-items: center; background: #fff; border: 2px solid var(--ink); border-radius: 4px; font-weight: 700; }
-.gate.or { border-radius: 4px 28px 28px 4px; }
-.gate.and { border-radius: 4px 20px 20px 4px; }
-.gate.led { min-width: 56px; border-radius: 50%; }
-.gate.live { border-color: var(--live); }
-.gate.led.live { background: var(--live); color: #fff; box-shadow: 0 0 24px var(--live); }
-.gate.switch button[aria-pressed="true"] { background: var(--live); border-color: var(--live); color: #fff; }
-.react-flow__handle { width: 10px; height: 10px; background: var(--ink); }
-.react-flow__edge-path { stroke: var(--wire); stroke-width: 2.5; }
-.react-flow__edge.live .react-flow__edge-path { stroke: var(--live); }
-.warn { background: #fff; border: 2px solid var(--live); padding: 8px 12px; border-radius: 4px; }
-.layout { display: flex; height: 100%; }
-.layout > .react-flow { flex: 1; min-width: 0; }
-aside { width: 260px; overflow: auto; padding: 0 16px; border-left: 2px solid var(--ink); background: #fff; }
-aside h2 { font-size: 1rem; }
-select { font: inherit; width: 100%; padding: 6px; }
-table { width: 100%; border-collapse: collapse; text-align: center; font-variant-numeric: tabular-nums; margin-bottom: 16px; }
-th, td { border: 1px solid var(--wire); padding: 4px; }
-tr.now { background: #ffe3d1; }
-.ok { color: #1d7a46; font-weight: 700; }
-.gate { position: relative; }
-.gate small { position: absolute; top: -20px; }
-@media (max-width: 700px) { .layout { flex-direction: column; } aside { width: auto; height: 40%; border-left: 0; border-top: 2px solid var(--ink); } }
+:root { --mask: #0f3d34; --deep: #0a2a24; --gold: #d9a94a; --silk: #eef3e6; --live: #ffd23f; --led: #ff4d4d; color-scheme: dark; font-family: 'Chakra Petch', system-ui, sans-serif; }
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; background: var(--deep); color: var(--silk); }
+#root { display: flex; flex-direction: column; }
+button { font: inherit; color: var(--silk); background: var(--mask); border: 1.5px solid var(--gold); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+button:hover { background: #17584a; }
+button:focus-visible { outline: 3px solid var(--live); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 3px solid var(--gold); }
+h1 { font-size: 1.25rem; margin: 0 auto 0 0; color: var(--gold); }
+h2 { font-size: 1rem; }
+.layout { display: flex; flex: 1; min-height: 0; }
+.layout > .react-flow { flex: 1; min-width: 0; background: var(--mask); }
+nav { display: flex; flex-direction: column; gap: 6px; padding: 8px; overflow: auto; flex-shrink: 0; }
+nav button { display: grid; justify-items: center; font-size: .75rem; min-width: 84px; cursor: grab; }
+svg { fill: var(--deep); stroke: var(--silk); stroke-width: 2.5; }
+nav svg { width: 48px; height: 33px; }
+.lead { fill: none; }
+.gate { position: relative; width: 86px; height: 60px; }
+.gate svg { width: 100%; height: 100%; display: block; }
+.gate b { position: absolute; top: 100%; width: 100%; text-align: center; font-size: 11px; opacity: .8; }
+.gate small { position: absolute; top: -17px; left: 4px; color: var(--gold); font-weight: 700; }
+.gate.live svg path { stroke: var(--live); filter: drop-shadow(0 0 4px var(--live)); }
+.lever { width: 100%; height: 100%; display: flex; align-items: center; justify-content: space-between; font-size: 1.3rem; background: var(--deep); }
+.lever i { width: 18px; height: 40px; border-radius: 9px; background: linear-gradient(#777 50%, var(--silk) 50%); }
+.lever[aria-pressed="true"] { border-color: var(--live); color: var(--live); box-shadow: 0 0 14px var(--live); }
+.lever[aria-pressed="true"] i { background: linear-gradient(var(--live) 50%, #777 50%); }
+.bulb { width: 54px; height: 54px; margin: 3px auto; border-radius: 50%; border: 3px solid var(--gold); background: radial-gradient(circle at 35% 30%, #7a3b3b, #2b1010 70%); transition: box-shadow .2s; }
+.led.live .bulb { background: radial-gradient(circle at 35% 30%, #fff, var(--led) 45%); box-shadow: 0 0 18px 6px var(--led), 0 0 60px 14px #ff4d4d88; }
+.react-flow__handle { width: 11px; height: 11px; background: var(--deep); border: 3px solid var(--gold); }
+.react-flow__edge-path { stroke: var(--gold); stroke-width: 3; }
+.react-flow__edge.live .react-flow__edge-path { stroke: var(--live); stroke-width: 4; filter: drop-shadow(0 0 5px var(--live)); }
+.react-flow__controls button { background: var(--mask); border: 0; }
+.react-flow__controls svg { fill: var(--silk); stroke: none; }
+aside { width: 270px; overflow: auto; padding: 0 14px; border-left: 3px solid var(--gold); }
+.card { display: flex; justify-content: space-between; width: 100%; margin-bottom: 6px; text-align: left; }
+.card.sel { border-width: 3px; background: #17584a; }
+.card em { color: var(--live); font-style: normal; }
+progress { width: 100%; accent-color: var(--live); }
+table { width: 100%; border-collapse: collapse; text-align: center; margin-bottom: 16px; }
+th { color: var(--gold); } th, td { border: 1px solid #2f6b55; padding: 4px; }
+tr.now { background: var(--live); color: var(--deep); font-weight: 700; }
+.win { background: var(--live); color: var(--deep); font-weight: 700; font-size: 1.4rem; padding: 10px 22px; border-radius: 8px; animation: pop .45s ease-out; }
+.win.warn { background: var(--led); font-size: 1rem; }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.12); } }
+@media (max-width: 800px) { .layout { flex-direction: column; } nav { flex-direction: row; } aside { width: auto; height: 34%; border-left: 0; border-top: 3px solid var(--gold); } }
+@media (prefers-reduced-motion: reduce) { .win, .react-flow__edge.animated path { animation: none !important; } }
