@@ -1,83 +1,107 @@
-# Laboratorio lógico
+# Laboratorio lógico · Logic Lab
 
-Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables y un tutor con IA.
+**Describe a digital circuit in plain words, watch AI build it gate by gate, then simulate it and read it as Verilog.**
 
-**[Probar la demo](https://circuitsimulator-gamma.vercel.app/)**
+[![Live demo](https://img.shields.io/badge/live%20demo-open-8098ff)](https://circuitsimulator-gamma.vercel.app/)
+![TypeScript](https://img.shields.io/badge/TypeScript-19213a?logo=typescript)
+![React](https://img.shields.io/badge/React-19213a?logo=react)
+![Vite](https://img.shields.io/badge/Vite-19213a?logo=vite)
+![Tested with Vitest](https://img.shields.io/badge/tested%20with-Vitest-19213a?logo=vitest)
 
-## Qué puedes hacer
+**[Open the live demo](https://circuitsimulator-gamma.vercel.app/)** (runs in the browser, no sign-up) · [Leer en español](README.es.md)
 
-- **Describir un circuito en palabras** ("un sumador de 4 bits") y ver cómo la IA coloca cada compuerta y cada cable, con su explicación.
-- Ver tu circuito escrito en **Verilog**, actualizado en vivo, con una explicación línea por línea de la IA. Y al revés: pegar Verilog y verlo dibujarse en el tablero.
-- Armar circuitos con interruptores, LEDs y compuertas AND, OR, NOT, NAND, NOR y XOR.
-- Agregar un **reloj**, flip-flops D y un registro de 4 bits, y ver en un **diagrama de tiempo** cómo cambia cada señal, corriendo solo o un flanco a la vez.
-- Ver la señal fluir por los cables y la tabla de verdad en vivo (hasta 4 entradas).
-- Guardar un circuito como **chip** y usarlo dentro de otros, por ejemplo para construir un sumador de 4 bits.
-- Resolver **11 retos** con verificación automática, desde un NOT con una NAND hasta un sumador completo, con dos sobre flip-flops.
-- Pedir una pista o una explicación al tutor con IA.
-- Compartir un circuito con un enlace.
+<!-- DEMO VIDEO: record the 4-bit adder being built, save it as docs/demo.gif, and replace the image line below with:
+![AI building a 4-bit adder, gate by gate](docs/demo.gif)
+-->
+![A 4-bit adder built by AI from the prompt "Un sumador de 4 bits", with all 7 of its tests passing](docs/adder.webp)
 
-## Tecnologías
+The interface is in Spanish: it is made for people learning digital logic in that language.
 
-React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Claude (Sonnet 5.6 para construir circuitos y Haiku 5.5 para el tutor y las explicaciones de Verilog).
+## What it does
 
-## Cómo funciona
+- **Build with AI.** Type "a 4-bit adder" or "a 2-bit counter". The AI places each part and wire, explains why it is there, and the simulator then tests the result.
+- **Circuit to Verilog, live.** The code updates with every change on the board. Point at a line to highlight its gate, or ask for a line-by-line explanation.
+- **Verilog to circuit.** Paste a module and watch it being drawn, including buses, submodules, `+` and `always @(posedge clk)`.
+- **Clocked logic.** Clock, D flip-flop and 4-bit register, with a timing diagram you can run, pause or advance one clock edge at a time.
+- **Learn by doing.** 11 auto-graded challenges, from a NOT made of one NAND to a full adder, plus an AI tutor that gives hints instead of solutions.
+- **The essentials.** Live truth table, reusable chips you can nest, and circuits you can share with a link.
 
-**Motor de simulación** (`src/engine.ts`). Es lógica pura, separada de la interfaz. Propaga las señales en pasadas sucesivas hasta que ningún valor cambia. Si no se estabiliza tras un límite de pasadas, avisa que el circuito oscila. Conserva los valores anteriores, por lo que puede simular circuitos con memoria.
+| Timing diagram of a 2-bit counter | The same counter as Verilog |
+|---|---|
+| ![Clock, Q0 and Q1 drawn as waveforms under the circuit](docs/timing-diagram.webp) | ![Generated Verilog with one flip-flop highlighted in both the code and the board](docs/verilog.webp) |
 
-**Reloj y flip-flops.** Un flip-flop D guarda su entrada cuando el reloj sube. El motor primero deja que la lógica se asiente; luego todos los flip-flops que vieron la subida leen su entrada a la vez, como en un circuito real. Por eso funcionan los contadores y los registros de desplazamiento.
+## How it works
 
-**Diagrama de tiempo** (`src/waves.ts` y `src/WavesPanel.tsx`). Cada casilla es medio ciclo del reloj. Sin reloj, cada cambio de un interruptor avanza una casilla, así que también sirve para estudiar un latch.
-
-**Chips.** Cada chip guarda su propio circuito. Antes de simular, `flatten()` reemplaza los chips por sus compuertas internas de forma recursiva, así el motor no necesita un caso especial para chips anidados.
-
-**Retos** (`src/challenges.ts`). Cada reto define una función con la respuesta esperada. El circuito se prueba con todas las combinaciones de entrada y se compara fila por fila. Los retos con reloj se comprueban con una secuencia de momentos, porque su salida depende de lo que pasó antes.
-
-**Tutor con IA** (`api/explain.ts`). La clave de API vive solo en el servidor. El servidor valida el circuito y construye el mensaje él mismo, en lugar de aceptar texto libre del navegador.
-
-**Construir con IA** (`api/build.ts`). El navegador envía solo la descripción. El servidor pide a Claude una lista de pasos con un esquema JSON fijo, valida cada paso y lo reenvía en cuanto llega, así la construcción empieza antes de que termine la respuesta.
-
-- `src/build.ts` tiene la lógica pura: validación, lectura del JSON mientras llega y distribución automática. La IA decide qué piezas usar y cómo conectarlas; las posiciones las calcula el código, ordenando el circuito por columnas y reservando carriles para los cables largos.
-- `src/useBuilder.ts` reproduce los pasos (pausa, velocidad, avanzar y retroceder) y `src/Builder.tsx` los dibuja.
-- Al terminar, el simulador corre los casos de prueba que propuso la IA y muestra cuáles pasan. Un circuito que falla se ve como fallido. Si hay flip-flops, cada caso es una subida del reloj y se compara la secuencia de estados.
-
-Un circuito construido con IA admite hasta 40 piezas, contando entradas y LEDs.
-
-**Límites de uso** (`api/_shared.ts`). Cada visitante tiene un máximo por día y otro cada 10 minutos. El conteo diario vive en la caché de Vercel, que comparten todas las instancias. Solo guarda un número y su hora de vencimiento, bajo un hash de la IP; nunca el texto del usuario.
-
-| Función | Cada 10 minutos | Cada 24 horas | Variable para cambiar el diario |
-|---|---|---|---|
-| Construir con IA | 8 | 20 | `LIMIT_BUILD` |
-| Explicar Verilog | 15 | 30 | `LIMIT_VERILOG` |
-| Tutor | 15 | 40 | `LIMIT_EXPLAIN` |
-
-**Verilog** (`src/verilog.ts`). `toVerilog()` escribe el circuito y `fromVerilog()` lo lee. Ambos son código propio y determinista, sin IA, y las pruebas comparan la tabla de verdad antes y después de ir y volver. Cada línea guarda qué piezas describe, por eso el panel puede señalarlas en el tablero. Para explicar el código (`api/verilog.ts`), el navegador envía el circuito y el servidor genera el Verilog por su cuenta.
-
-Lo que puede dibujar:
-
-- Módulos con puertos `input` y `output`, en estilo moderno o antiguo, y `wire`.
-- Buses de hasta 16 bits (`[3:0]`), bits y rangos sueltos, y concatenación con `{ }`.
-- `assign` con `~ ! & && | || ^ ~^ ?:`, reducciones como `&a`, paréntesis y constantes como `1'b0`.
-- Compuertas `and or not nand nor xor xnor buf` y módulos dentro de módulos, que se vuelven chips.
-- Realimentación con compuertas, como en un latch SR.
-- Sumas con `+`, que guardan el acarreo si hay espacio.
-- `reg` y bloques `always @(posedge clk)` o `negedge`, con `<=`, `if`/`else` y `begin`/`end`. Cada bit guardado es un flip-flop D que empieza en 0.
-
-No admite `initial`, `case`, reinicio asíncrono, parámetros, restas ni comparaciones. Si aparece algo así, indica la línea y el motivo. Cada módulo admite hasta 40 piezas.
-
-## Ejecutarlo en tu computadora
-
-```bash
-npm install
-npm run dev       # simulador, sin las funciones de IA
-npm test          # pruebas
+```mermaid
+flowchart LR
+  P[Prompt] --> S[Serverless function]
+  S <--> C[Claude API]
+  S -->|validated steps, streamed| B[Board]
+  B <--> E[Simulation engine]
+  B <--> V[Verilog writer and reader]
+  E --> T[Truth table, waveforms, tests]
 ```
 
-Para usar las funciones de IA, crea un archivo `.env.local` con `ANTHROPIC_API_KEY=tu_clave` y ejecuta `npx vercel dev`. No subas ese archivo al repositorio.
+- **Simulation engine** ([`src/engine.ts`](src/engine.ts)). Pure TypeScript with no UI code. It propagates signals until they settle and reports circuits that oscillate. On a rising edge, all flip-flops sample their inputs together, so counters and shift registers behave as they do in hardware.
+- **AI builder** ([`api/build.ts`](api/build.ts), [`src/build.ts`](src/build.ts)). The model only chooses parts and connections, in a fixed JSON schema. The server validates each step and streams it as it arrives. Placement and wire routing are computed by the app.
+- **Verilog** ([`src/verilog.ts`](src/verilog.ts)). A hand-written generator, parser and elaborator. No AI is involved, so the same circuit always gives the same code.
 
-## Limitaciones y próximos pasos
+### How AI output is checked
 
-- Los chips y el avance de los retos se guardan solo en el navegador.
-- Los límites por visitante frenan el abuso casual, pero no son exactos: Vercel puede vaciar su caché y quien cambie de red empieza de cero. El tope real es el límite de gasto en la consola de Claude.
-- Todos los relojes de un tablero laten juntos y a la misma frecuencia.
-- Las pruebas de un circuito construido con IA las propone la misma IA: ayudan a detectar errores, no garantizan que el diseño sea correcto.
-- Ideas siguientes: máquinas de estados con `case` y correr los circuitos en un ESP32 con botones y LEDs reales.
+1. The server rejects unknown parts, duplicate names and missing connections.
+2. The simulator runs the test cases and shows every pass or failure. Combinational circuits are checked input by input; clocked ones, by their sequence of states.
+3. The AI proposes those test cases, so they catch mistakes but do not prove a design correct.
+
+The simulator and the Verilog tools were also compared with [Icarus Verilog](https://github.com/steveicarus/iverilog) during development: 150 random clocked circuits and 9 hand-written programs gave the same outputs. Those comparison scripts are not part of this repository.
+
+### Models and cost control
+
+| Feature | Model | Limit per visitor, 24 hours | Variable |
+|---|---|---|---|
+| Build a circuit | Claude Sonnet 5.6 | 20 | `LIMIT_BUILD` |
+| Explain Verilog | Claude Haiku 5.5 | 30 | `LIMIT_VERILOG` |
+| Tutor | Claude Haiku 5.5 | 40 | `LIMIT_EXPLAIN` |
+
+A second limit stops bursts within 10 minutes. The API key stays on the server, and the daily count stores no user text. These limits stop casual abuse; a spending cap on the API account is the real safeguard.
+
+## Run it locally
+
+You need Node.js.
+
+```bash
+git clone https://github.com/Chitopro2255V/circuitsimulator.git
+cd circuitsimulator
+npm install
+npm run dev     # simulator, without the AI features
+npm test        # test suite
+npm run build   # type-check and production build
+```
+
+For the AI features, create `.env.local` (never commit it) and run `npx vercel dev`:
+
+```bash
+ANTHROPIC_API_KEY=your_key_here
+# Optional: daily limits per visitor
+LIMIT_BUILD=20
+LIMIT_VERILOG=30
+LIMIT_EXPLAIN=40
+```
+
+**Stack:** React, TypeScript, Vite, React Flow, Vitest, Vercel Functions and the Claude API.
+
+## Current limits
+
+- An AI-built circuit or a Verilog module can have up to 40 parts.
+- The Verilog reader does not accept `case`, asynchronous reset, subtraction or comparisons. It names the line and the reason.
+- All clocks on a board run together at the same frequency.
+
+## Ideas for what comes next
+
+- State machines with `case` in Verilog.
+- Running circuits on an ESP32 with real buttons and LEDs.
+- Exporting a design to [Tiny Tapeout](https://tinytapeout.com/), to have it made as a real chip.
+- An analog mode with resistors, capacitors and sources.
+
+## Author
+
+Made by [@Chitopro2255V](https://github.com/Chitopro2255V).
