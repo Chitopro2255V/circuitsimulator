@@ -1,10 +1,13 @@
 // Construcción guiada por la IA: lógica pura que comparten el servidor y el navegador.
-import { evaluate, type Gate, type Values, type Wire } from './engine.js';
+import { evaluate, type Chip, type Gate, type Values, type Wire } from './engine.js';
 
 export const PART_KINDS = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led'] as const;
 export type PartKind = typeof PART_KINDS[number];
-/** Un paso coloca una pieza y conecta sus entradas `a` y `b` (vacías si no las usa). */
-export interface Step { id: string; kind: PartKind; a: string; b: string; stage: string; why: string }
+/**
+ * Un paso coloca una pieza y conecta sus entradas `a` y `b` (vacías si no las usa).
+ * Un chip, que solo llega desde Verilog, usa `pins`. La salida n de un chip se escribe `id:on`.
+ */
+export interface Step { id: string; kind: PartKind | 'chip'; a: string; b: string; stage: string; why: string; chip?: Chip; pins?: string[] }
 /** Bits en el orden en que se declararon los interruptores y los LEDs. */
 export interface Test { in: string; out: string }
 export interface Point { x: number; y: number }
@@ -19,23 +22,27 @@ export const MAX_PARTS = 40; // el mismo límite que acepta el tutor
 const ID = /^[A-Za-z][A-Za-z0-9]{0,5}$/;
 export const pinsOf = (kind: PartKind) => (kind === 'switch' ? [] : kind === 'not' || kind === 'led' ? ['a'] : ['a', 'b']) as ('a' | 'b')[];
 
+/** Entradas conectadas de una pieza. */
+export const refsOf = (s: Step) => (s.kind === 'chip' ? s.pins!.map((ref, i) => ({ pin: `i${i}`, ref })) : pinsOf(s.kind).map(pin => ({ pin: pin as string, ref: s[pin] })))
+  .filter(r => r.ref).map(r => ({ ...r, source: r.ref.split(':')[0], out: r.ref.split(':')[1] }));
+
 /** Revisa un paso por sí solo. Las referencias se comprueban al final: un latch apunta a piezas que aún no existen. */
 export function validStep(s: Step, earlier: Step[]) {
-  return earlier.length < MAX_PARTS && PART_KINDS.includes(s?.kind) && ID.test(s.id)
-    && !earlier.some(e => e.id === s.id) && pinsOf(s.kind).every(p => ID.test(s[p]));
+  return earlier.length < MAX_PARTS && PART_KINDS.includes(s?.kind as PartKind) && ID.test(s.id)
+    && !earlier.some(e => e.id === s.id) && pinsOf(s.kind as PartKind).every(p => ID.test(s[p]));
 }
 
 /** Comprueba el circuito completo: todo conectado, con entradas y salidas. */
 export function validCircuit(steps: Step[]) {
   const sources = new Set(steps.filter(s => s.kind !== 'led').map(s => s.id));
   return ['switch', 'led'].every(k => steps.some(s => s.kind === k))
-    && steps.every(s => pinsOf(s.kind).every(p => sources.has(s[p])));
+    && steps.every(s => pinsOf(s.kind as PartKind).every(p => sources.has(s[p])));
 }
 
 /** Cables cuyos dos extremos ya están colocados. */
 export function wiresOf(steps: Step[]): (Wire & { targetHandle: string })[] {
   const placed = new Set(steps.map(s => s.id));
-  return steps.flatMap(s => pinsOf(s.kind).filter(p => placed.has(s[p])).map(p => ({ source: s[p], target: s.id, targetHandle: p })));
+  return steps.flatMap(s => refsOf(s).filter(r => placed.has(r.source)).map(r => ({ source: r.source, ...(r.out && { sourceHandle: r.out }), target: s.id, targetHandle: r.pin })));
 }
 
 /** Corre los casos en orden sobre el motor real, conservando la memoria entre uno y otro. */
@@ -43,7 +50,7 @@ export function runTests(steps: Step[], tests: Test[]) {
   const inputs = steps.filter(s => s.kind === 'switch').map(s => s.id), outputs = steps.filter(s => s.kind === 'led').map(s => s.id);
   let memory: Values = {};
   return tests.map(t => {
-    const gates = steps.map((s): Gate => ({ id: s.id, kind: s.kind, on: t.in[inputs.indexOf(s.id)] === '1' }));
+    const gates = steps.map((s): Gate => ({ id: s.id, kind: s.kind, chip: s.chip, on: t.in[inputs.indexOf(s.id)] === '1' }));
     const { values, stable } = evaluate(gates, wiresOf(steps), memory);
     memory = values;
     const got = outputs.map(id => Number(values[id])).join('');
@@ -68,14 +75,14 @@ export function readBits(ids: string[], bits: string) {
  * Lee el JSON del modelo mientras llega. Devuelve el encabezado y cada paso
  * en cuanto su objeto se cierra, sin esperar a que termine la respuesta.
  */
-export function stepReader() {
+export function stepReader<T = Step>() {
   let text = '', at = -1, start = -1, depth = 0, quoted = false, closed = false;
   return {
     get text() { return text; },
     push(chunk: string) {
       text += chunk;
       let head: Record<string, string> | undefined;
-      const steps: Step[] = [];
+      const steps: T[] = [];
       if (at < 0) {
         const m = /,\s*"steps"\s*:\s*\[/.exec(text); // dentro de un texto las comillas irían escapadas
         if (!m) return { head, steps };
@@ -100,7 +107,10 @@ export function stepReader() {
 // ---------- Distribución en el tablero ----------
 
 export const PART = { w: 86, h: 60 };
-const COLUMN = 180, ROW = 90, LANE = 24;
+const GAP = 94, LANE = 24;
+/** El tamaño se calcula, no se mide: la distribución ocurre antes de dibujar. */
+export const chipSize = (c: Chip) => ({ w: Math.max(110, c.name.length * 9 + 92), h: Math.max(c.inputs.length, c.outputs.length) * 24 + 20 });
+export const sizeOf = (s?: Step) => (s?.chip ? chipSize(s.chip) : PART);
 const mean = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length;
 
 /** Coloca cada elemento lo más cerca posible de donde quiere estar, sin encimarse ni cambiar el orden. */
@@ -126,7 +136,7 @@ function spread(wanted: number[], gaps: number[]) {
 export function layout(steps: Step[]) {
   const rank = new Map<string, number>();
   const gates = steps.filter(s => s.kind !== 'led');
-  for (const s of gates) rank.set(s.id, s.kind === 'switch' ? 0 : 1 + Math.max(0, ...pinsOf(s.kind).map(p => rank.get(s[p]) ?? 0)));
+  for (const s of gates) rank.set(s.id, s.kind === 'switch' ? 0 : 1 + Math.max(0, ...refsOf(s).map(r => rank.get(r.source) ?? 0)));
   const last = Math.max(0, ...rank.values()) + 1;
   for (const s of steps) if (s.kind === 'led') rank.set(s.id, last);
 
@@ -139,10 +149,10 @@ export function layout(steps: Step[]) {
     after.set(from, [...after.get(from) ?? [], to]);
   };
   const lanes: Record<string, string[]> = {};
-  for (const { source, target, targetHandle } of wiresOf(steps)) {
+  for (const { source, sourceHandle, target, targetHandle } of wiresOf(steps)) {
     const from = rank.get(source)!, to = rank.get(target)!, path: string[] = [];
     for (let r = from + 1; r < to; r++) {
-      const lane = `${source}@${r}`; // los cables de una misma señal comparten carril
+      const lane = `${source}:${sourceHandle ?? ''}@${r}`; // los cables de una misma señal comparten carril
       if (!columns[r].includes(lane)) columns[r].push(lane);
       path.push(lane);
     }
@@ -164,8 +174,9 @@ export function layout(steps: Step[]) {
     for (let r = last - 1; r > 0; r--) sweep(r, after, columns[r + 1]);
   }
 
-  const size = (id: string) => (id.includes('@') ? LANE : ROW);
-  const y = new Map(columns.flatMap(c => c.map((id, i) => [id, (i - (c.length - 1) / 2) * ROW] as const)));
+  const part = new Map(steps.map(s => [s.id, sizeOf(s)]));
+  const size = (id: string) => (part.has(id) ? part.get(id)!.h + 30 : LANE);
+  const y = new Map(columns.flatMap(c => c.map((id, i) => [id, (i - (c.length - 1) / 2) * 90] as const)));
   for (let i = 0; i < 25; i++) for (const r of i % 2 ? [...columns.keys()].reverse() : columns.keys()) {
     const column = columns[r];
     const wanted = column.map(id => {
@@ -175,7 +186,15 @@ export function layout(steps: Step[]) {
     });
     spread(wanted, column.slice(1).map((id, j) => (size(column[j]) + size(id)) / 2)).forEach((v, j) => y.set(column[j], v));
   }
-  const at: Record<string, Point> = {};
-  columns.forEach((c, r) => c.forEach(id => { at[id] = { x: r * COLUMN, y: Math.round(y.get(id)! - (id.includes('@') ? 0 : PART.h / 2)) }; }));
+  const at: Record<string, Point & { w: number }> = {};
+  let x = 0;
+  for (const c of columns) { // `w` es el ancho de la columna: los carriles la cruzan completa
+    const w = Math.max(PART.w, ...c.map(id => part.get(id)?.w ?? 0));
+    for (const id of c) {
+      const p = part.get(id);
+      at[id] = { x: Math.round(x + (p ? (w - p.w) / 2 : 0)), y: Math.round(y.get(id)! - (p ? p.h / 2 : 0)), w };
+    }
+    x += w + GAP;
+  }
   return { at, lanes };
 }

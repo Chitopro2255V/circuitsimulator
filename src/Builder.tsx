@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ViewportPortal } from '@xyflow/react';
-import { readBits, type PartKind, type Step } from './build';
-import { GateSymbol, NAMES, type CircuitNode } from './nodes';
+import { readBits, refsOf, sizeOf, type Step } from './build';
+import { GateSymbol, NAMES, pinLabels, type CircuitNode } from './nodes';
 import type { Builder } from './useBuilder';
 
 const IDEAS = ['Un sumador de 4 bits', 'Un comparador de 2 bits', 'Un latch SR', 'Un decodificador de 2 a 4', 'Un multiplexor de 2 a 1'];
 const PLAY = 'M7 4L20 12L7 20Z', PAUSE = 'M6 4H10V20H6ZM14 4H18V20H14Z', BACK = 'M18 4L8 12L18 20ZM5 4H7V20H5Z', NEXT = 'M6 4L16 12L6 20ZM17 4H19V20H17Z';
 const Icon = ({ d }: { d: string }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>;
 const full = (s: Step) => `${NAMES[s.kind]} ${s.id}`;
+const box = (s?: Step) => ({ width: sizeOf(s).w, height: sizeOf(s).h });
 
 /** Lo que se dibuja sobre el tablero: huellas por ocupar y el cabezal que coloca cada pieza. */
 export function BuildOverlay({ builder: b, nodes }: { builder: Builder; nodes: CircuitNode[] }) {
@@ -17,9 +18,9 @@ export function BuildOverlay({ builder: b, nodes }: { builder: Builder; nodes: C
     <ViewportPortal>
       {b.phase === 'build' && b.steps.slice(b.placed).map(s => {
         const p = b.plan.at[s.id];
-        return <div key={s.id} className="footprint" style={{ transform: `translate(${p.x}px, ${p.y}px)` }}><GateSymbol kind={s.kind} /></div>;
+        return <div key={s.id} className="footprint" style={{ ...box(s), transform: `translate(${p.x}px, ${p.y}px)` }}><GateSymbol kind={s.kind} /></div>;
       })}
-      {spot && <div className="head" style={{ transform: `translate(${spot.x}px, ${spot.y}px)` }}><i key={b.focus} /></div>}
+      {spot && <div className="head" style={{ ...box(b.steps.find(s => s.id === b.focus)), transform: `translate(${spot.x}px, ${spot.y}px)` }}><i key={b.focus} /></div>}
     </ViewportPortal>
   </>;
 }
@@ -37,7 +38,7 @@ function Tape({ builder: b }: { builder: Builder }) {
       {b.steps.map((s, i) => (
         <button key={s.id} className={i === current ? 'now' : b.phase !== 'build' || i < b.placed ? 'used' : ''} disabled={b.phase === 'test'}
           aria-label={`Paso ${i + 1}: ${full(s)}`} aria-current={i === current ? 'step' : undefined} onClick={() => b.go(i + 1)}>
-          <GateSymbol kind={s.kind as PartKind} />
+          <GateSymbol kind={s.kind} />
         </button>
       ))}
       {b.phase === 'build' && !b.complete && Array.from({ length: b.steps.length ? 3 : 14 }, (_, i) => <span key={i} style={{ animationDelay: `${i * 90}ms` }} />)}
@@ -51,8 +52,12 @@ function Seconds() {
   return <span className="count">{n} s</span>;
 }
 
-function StepCard({ step: s, n, total }: { step: Step; n: number; total: string }) {
-  const from = [s.a, s.b].filter(Boolean).join(' y ');
+function StepCard({ step: s, steps, n, total }: { step: Step; steps: Step[]; n: number; total: string }) {
+  // La salida de un chip se muestra con el nombre de su pin.
+  const from = [...new Set(refsOf(s).map(r => {
+    const chip = steps.find(x => x.id === r.source)?.chip;
+    return chip ? `${r.source}.${pinLabels(chip)[chip.outputs[Number(r.out.slice(1))]]}` : r.source;
+  }))].join(', ');
   return (
     <div className="step" key={s.id}>
       <div className="part"><GateSymbol kind={s.kind} /></div>
@@ -111,9 +116,9 @@ export function BuildDock({ builder: b, onBuild }: { builder: Builder; onBuild: 
       <Tape builder={b} />
 
       <div className="say" aria-live="polite">
-        {b.phase === 'build' && (step ? <StepCard step={step} n={b.placed} total={b.complete ? String(b.steps.length) : '…'} />
+        {b.phase === 'build' && (step ? <StepCard step={step} steps={b.steps} n={b.placed} total={b.complete ? String(b.steps.length) : '…'} />
           : <p>La IA está eligiendo las compuertas y cómo conectarlas. <Seconds /></p>)}
-        {b.phase === 'done' && (step ? <StepCard step={step} n={b.spot + 1} total={String(b.steps.length)} /> : <p>{b.summary} Toca una pieza de la cinta para repasar su explicación.</p>)}
+        {b.phase === 'done' && (step ? <StepCard step={step} steps={b.steps} n={b.spot + 1} total={String(b.steps.length)} /> : <p>{b.summary} Toca una pieza de la cinta para repasar su explicación.</p>)}
         {b.phase === 'test' && <p>Autoprueba: el simulador mueve los interruptores y compara cada salida con la esperada.</p>}
       </div>
 
@@ -126,7 +131,7 @@ export function BuildDock({ builder: b, onBuild }: { builder: Builder; onBuild: 
           {b.phase === 'done' && good < b.results.length && <button onClick={() => onBuild(prompt)}>Pedir otro diseño</button>}
         </div>
       )}
-      {b.phase === 'done' && !b.results.length && <p className="oops">La IA no incluyó pruebas: revisa tú mismo que el circuito haga lo que pediste.</p>}
+      {b.phase === 'done' && b.source === 'ia' && !b.results.length && <p className="oops">La IA no incluyó pruebas: revisa tú mismo que el circuito haga lo que pediste.</p>}
     </section>
   );
 }

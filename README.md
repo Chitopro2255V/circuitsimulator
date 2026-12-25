@@ -7,6 +7,7 @@ Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables 
 ## Qué puedes hacer
 
 - **Describir un circuito en palabras** ("un sumador de 4 bits") y ver cómo la IA coloca cada compuerta y cada cable, con su explicación.
+- Ver tu circuito escrito en **Verilog**, actualizado en vivo, con una explicación línea por línea de la IA. Y al revés: pegar Verilog y verlo dibujarse en el tablero.
 - Armar circuitos con interruptores, LEDs y compuertas AND, OR, NOT, NAND, NOR y XOR.
 - Ver la señal fluir por los cables y la tabla de verdad en vivo (hasta 4 entradas).
 - Guardar un circuito como **chip** y usarlo dentro de otros, por ejemplo para construir un sumador de 4 bits.
@@ -16,7 +17,7 @@ Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables 
 
 ## Tecnologías
 
-React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Claude (Opus 5.6 para construir circuitos y Haiku 5.5 para el tutor).
+React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Claude (Opus 5.6 para construir circuitos y Haiku 5.5 para el tutor y las explicaciones de Verilog).
 
 ## Cómo funciona
 
@@ -36,6 +37,18 @@ React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Cla
 
 Un circuito construido con IA admite hasta 40 piezas, contando interruptores y LEDs.
 
+**Verilog** (`src/verilog.ts`). `toVerilog()` escribe el circuito y `fromVerilog()` lo lee. Ambos son código propio y determinista, sin IA, y las pruebas comparan la tabla de verdad antes y después de ir y volver. Cada línea guarda qué piezas describe, por eso el panel puede señalarlas en el tablero. Para explicar el código (`api/verilog.ts`), el navegador envía el circuito y el servidor genera el Verilog por su cuenta.
+
+Lo que puede dibujar:
+
+- Módulos con puertos `input` y `output`, en estilo moderno o antiguo, y `wire`.
+- Buses de hasta 16 bits (`[3:0]`), bits y rangos sueltos, y concatenación con `{ }`.
+- `assign` con `~ ! & && | || ^ ~^ ?:`, reducciones como `&a`, paréntesis y constantes como `1'b0`.
+- Compuertas `and or not nand nor xor xnor buf` y módulos dentro de módulos, que se vuelven chips.
+- Realimentación con compuertas, como en un latch SR.
+
+No admite `always`, `initial`, `reg`, parámetros, aritmética ni comparaciones. Si aparece algo así, indica la línea y el motivo. Cada módulo admite hasta 40 piezas.
+
 ## Ejecutarlo en tu computadora
 
 ```bash
@@ -44,11 +57,11 @@ npm run dev       # simulador, sin las funciones de IA
 npm test          # pruebas
 ```
 
-Para usar el tutor y la construcción con IA, crea un archivo `.env.local` con `ANTHROPIC_API_KEY=tu_clave` y ejecuta `npx vercel dev`. No subas ese archivo al repositorio.
+Para usar las funciones de IA, crea un archivo `.env.local` con `ANTHROPIC_API_KEY=tu_clave` y ejecuta `npx vercel dev`. No subas ese archivo al repositorio.
 
 ## Limitaciones y próximos pasos
 
 - Los chips y el avance de los retos se guardan solo en el navegador.
-- El tutor todavía no limita las peticiones por usuario. La construcción con IA permite 8 circuitos cada 10 minutos por visitante, pero el conteo vive en la memoria de cada instancia: conviene fijar también un límite de gasto en la consola de Claude.
+- El tutor todavía no limita las peticiones por usuario. La construcción con IA permite 8 circuitos cada 10 minutos por visitante y las explicaciones de Verilog 15, pero el conteo vive en la memoria de cada instancia: conviene fijar también un límite de gasto en la consola de Claude.
 - Las pruebas de un circuito construido con IA las propone la misma IA: ayudan a detectar errores, no garantizan que el diseño sea correcto.
-- Idea siguiente: correr los circuitos en un ESP32 con botones y LEDs reales.
+- Ideas siguientes: Verilog con reloj (`always @(posedge clk)`) y correr los circuitos en un ESP32 con botones y LEDs reales.

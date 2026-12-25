@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Edge, ReactFlowInstance } from '@xyflow/react';
-import { layout, PART, runTests, wiresOf, type BuildEvent, type Point, type Step, type Test } from './build';
+import { layout, refsOf, runTests, sizeOf, wiresOf, type BuildEvent, type Point, type Step, type Test } from './build';
 import type { Values } from './engine';
 import type { CircuitNode } from './nodes';
+import { OFFLINE, readEvents } from './stream';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const OFFLINE = 'No se pudo contactar a la IA. Revisa tu conexión e intenta de nuevo.';
 /** Tiempo para leer la explicación antes de colocar la siguiente pieza. */
 const pause = (s?: Step) => (s ? 900 + s.why.length * 32 : 300);
 
@@ -18,8 +18,9 @@ interface Session {
   test: number;
   spot: number;      // pieza consultada cuando el circuito ya está terminado
   error: string;
+  source: 'ia' | 'verilog';
 }
-const EMPTY: Session = { phase: 'idle', title: '', summary: '', steps: [], tests: [], complete: false, placed: 0, playing: true, test: 0, spot: -1, error: '' };
+const EMPTY: Session = { phase: 'idle', title: '', summary: '', steps: [], tests: [], complete: false, placed: 0, playing: true, test: 0, spot: -1, error: '', source: 'ia' };
 
 interface Board {
   nodes: CircuitNode[]; edges: Edge[]; flow?: ReactFlowInstance<CircuitNode, Edge>; memory: React.RefObject<Values>;
@@ -47,35 +48,28 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
     setSession({ ...EMPTY, error });
   };
 
-  /** `back` devuelve el tablero a como estaba. */
-  const build = async (prompt: string, back: () => void) => {
+  /** Vacía el tablero para construir. `back` lo devuelve a como estaba. */
+  const begin = (back: () => void, session: Partial<Session> = {}) => {
     request.current?.abort();
-    const control = request.current = new AbortController();
     undo.current ??= back; // al pedir otro diseño, "volver" sigue llevando al circuito del usuario
     memory.current = {};
     at.current = {};
     setNodes([]);
     setEdges([]);
-    setSession({ ...EMPTY, phase: 'build' });
-
-    const receive = (e: BuildEvent) => {
-      if (e.type === 'plan') patch({ title: e.title, summary: e.summary });
-      else if (e.type === 'step') patch(old => ({ steps: [...old.steps, e.step] }));
-      else if (e.type === 'done') patch({ tests: e.tests, complete: true });
-      else restore(e.error);
-      return e.type === 'done' || e.type === 'error';
-    };
+    setSession({ ...EMPTY, phase: 'build', ...session });
+  };
+  /** Dibuja un circuito que ya está completo, con la misma animación. */
+  const draw = (circuit: Pick<Session, 'title' | 'summary' | 'steps'>, back: () => void) => begin(back, { ...circuit, complete: true, source: 'verilog' });
+  const build = async (prompt: string, back: () => void) => {
+    begin(back);
+    const control = request.current = new AbortController();
     try {
-      const r = await fetch('/api/build', { method: 'POST', body: JSON.stringify({ prompt }), signal: control.signal });
-      if (!r.ok) return restore((await r.json()).error);
-      const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
-      for (let text = ''; ;) {
-        const { value, done } = await reader.read();
-        if (done) return restore('Se cortó la conexión antes de terminar el circuito. Intenta de nuevo.');
-        const lines = (text + value).split('\n');
-        text = lines.pop()!;
-        for (const line of lines) if (receive(JSON.parse(line))) return;
-      }
+      await readEvents<BuildEvent>('/api/build', { prompt }, control.signal, e => {
+        if (e.type === 'plan') patch({ title: e.title, summary: e.summary });
+        else if (e.type === 'step') patch(old => ({ steps: [...old.steps, e.step] }));
+        else if (e.type === 'done') patch({ tests: e.tests, complete: true });
+        else restore(e.error);
+      });
     } catch {
       if (!control.signal.aborted) restore(OFFLINE);
     }
@@ -83,7 +77,7 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
 
   // Dibuja las piezas colocadas. Si al llegar más piezas cambia la distribución, las anteriores se deslizan a su lugar.
   useEffect(() => {
-    if (!busy) return;
+    if (phase === 'idle') return;
     const shown = steps.slice(0, placed), now = phase === 'build' ? shown.at(-1) : undefined;
     const from = at.current, began = performance.now();
     let frame = 0;
@@ -95,8 +89,8 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
       }));
       at.current = p;
       setNodes(old => shown.map(step => {
-        const was = old.find(n => n.id === step.id) ?? { id: step.id, type: step.kind, data: { name: step.id } };
-        const className = !now ? '' : step === now ? 'landing' : step.id === now.a || step.id === now.b ? '' : 'dim';
+        const was = old.find(n => n.id === step.id) ?? { id: step.id, type: step.kind, data: { name: step.id, ...(step.chip && { chip: step.chip }) } };
+        const className = !now ? '' : step === now ? 'landing' : refsOf(now).some(r => r.source === step.id) ? '' : 'dim';
         return { ...was, position: p[step.id], className };
       }));
       setEdges(wiresOf(shown).map(w => {
@@ -104,7 +98,7 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
         const forward = plan.at[w.source].x < plan.at[w.target].x;
         return {
           ...w, id, className: !now ? '' : w.target === now.id || w.source === now.id ? 'fresh' : 'dim',
-          type: 'trace', data: forward ? { via: plan.lanes[id].map(l => p[l]) } : { back: true },
+          type: 'trace', data: forward ? { via: plan.lanes[id].map(l => ({ ...p[l], w: plan.at[l].w })) } : { back: true },
         };
       }));
       if (t < 1) frame = requestAnimationFrame(paint);
@@ -119,13 +113,13 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
     if (!flow || phase === 'idle' || !steps.length) return;
     const view = requestAnimationFrame(() => {
       const box = document.querySelector('.react-flow')!.getBoundingClientRect();
-      const spots = steps.map(x => plan.at[x.id]);
+      const spots = steps.map(x => ({ x: plan.at[x.id].x, y: plan.at[x.id].y, ...sizeOf(x) }));
       const left = Math.min(...spots.map(p => p.x)), top = Math.min(...spots.map(p => p.y));
-      const w = Math.max(...spots.map(p => p.x)) + PART.w - left, h = Math.max(...spots.map(p => p.y)) + PART.h - top;
+      const w = Math.max(...spots.map(p => p.x + p.w)) - left, h = Math.max(...spots.map(p => p.y + p.h)) - top;
       const pad = 34, bar = 34; // `bar`: franja inferior para los botones de zoom
       const zoom = Math.min(1.25, (box.width - pad * 2) / w, (box.height - pad * 2 - bar) / h);
-      const close = focus && zoom < .5 ? plan.at[focus] : undefined;
-      flow.setCenter(close ? close.x + PART.w / 2 : left + w / 2, close ? close.y + PART.h / 2 : top + h / 2 + bar / 2 / zoom, { zoom: close ? .72 : zoom, duration: calm ? 0 : 500 });
+      const close = focus && zoom < .5 ? spots[steps.findIndex(x => x.id === focus)] : undefined;
+      flow.setCenter(close ? close.x + close.w / 2 : left + w / 2, close ? close.y + close.h / 2 : top + h / 2 + bar / 2 / zoom, { zoom: close ? .72 : zoom, duration: calm ? 0 : 500 });
     });
     return () => cancelAnimationFrame(view);
   }, [flow, plan, phase, focus]);
@@ -158,7 +152,7 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
   return {
     ...s, plan, results, busy, speed, focus, same,
     waiting: phase === 'build' && !complete && placed >= steps.length,
-    build, close, restore: () => restore(), canRestore: phase === 'done' && !!undo.current,
+    build, draw, close, restore: () => restore(), canRestore: phase === 'done' && !!undo.current,
     setSpeed,
     toggle: () => patch({ playing: !playing }),
     /** Durante la construcción viaja a ese paso; después, solo muestra su explicación. */

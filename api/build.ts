@@ -2,12 +2,11 @@
 // Convierte una descripción en un circuito y envía cada paso en cuanto el modelo lo escribe.
 import Anthropic from '@anthropic-ai/sdk';
 import { MAX_PARTS, PART_KINDS, stepReader, validCircuit, validStep, type BuildEvent, type Step, type Test } from '../src/build.js';
+import { fail, limiter, NO_KEY, object, relay, text } from './_shared.js';
 
 const MODEL = 'claude-opus-5-6';
 const MAX_TEXT = 300;
 
-const text = (description: string) => ({ type: 'string', description });
-const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const SCHEMA = object({
   problem: text('Vacío si puedes construirlo. Si no, una frase para el usuario que explique por qué y sugiera una versión que sí cabe.'),
   title: text('Nombre corto del circuito.'),
@@ -38,23 +37,11 @@ Reglas:
 - En "why", habla del papel de la pieza en este circuito y no de la definición general de la compuerta. Usa los id para referirte a otras piezas. Escribe en español claro y en texto plano.
 - En "tests", da entre 4 y 8 casos que comprueben que el circuito cumple lo pedido, incluidos los extremos. Calcula cada salida a partir de lo que pidió el usuario, no de tus compuertas. Se ejecutan en orden y un circuito con memoria conserva su estado entre uno y otro, así que el primero debe dejarlo en un estado conocido.`;
 
-const fail = (error: string, status = 400) => Response.json({ error }, { status });
-
-// Freno sencillo por visitante. Vive en la memoria de cada instancia, así que no sustituye a un límite de gasto en la cuenta.
-const WINDOW = 10 * 60_000, LIMIT = 8;
-const recent = new Map<string, number[]>();
-function tooMany(who: string) {
-  const now = Date.now();
-  for (const [k, times] of recent) if (now - times[times.length - 1] > WINDOW) recent.delete(k);
-  const times = (recent.get(who) ?? []).filter(t => now - t < WINDOW);
-  if (times.length >= LIMIT) return true;
-  recent.set(who, [...times, now]);
-  return false;
-}
+const tooMany = limiter(8);
 
 export async function POST(request: Request) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return fail('Falta configurar ANTHROPIC_API_KEY en el servidor.', 500);
+  if (!apiKey) return fail(NO_KEY, 500);
 
   let prompt: unknown;
   try {
@@ -64,7 +51,7 @@ export async function POST(request: Request) {
   } catch { return fail('Petición inválida.'); }
   if (typeof prompt !== 'string' || prompt.trim().length < 3) return fail('Describe el circuito que quieres construir.');
   if (prompt.length > MAX_TEXT) return fail(`Usa como máximo ${MAX_TEXT} caracteres.`);
-  if (tooMany(request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'local')) return fail('Has construido varios circuitos seguidos. Espera unos minutos y vuelve a intentarlo.', 429);
+  if (tooMany(request)) return fail('Has construido varios circuitos seguidos. Espera unos minutos y vuelve a intentarlo.', 429);
 
   const stream = new Anthropic({ apiKey }).beta.messages.stream({
     model: MODEL,
@@ -77,44 +64,22 @@ export async function POST(request: Request) {
     messages: [{ role: 'user', content: prompt.trim() }],
   });
 
-  const encoder = new TextEncoder();
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const send = (e: BuildEvent) => controller.enqueue(encoder.encode(JSON.stringify(e) + '\n'));
-      const reader = stepReader(), steps: Step[] = [];
-      try {
-        for await (const event of stream) {
-          if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') continue;
-          const { head, steps: fresh } = reader.push(event.delta.text);
-          if (head && !head.problem) send({ type: 'plan', title: head.title, summary: head.summary });
-          for (const step of fresh) {
-            if (!validStep(step, steps)) throw new Error(`Paso inválido: ${JSON.stringify(step)}`);
-            steps.push(step);
-            send({ type: 'step', step });
-          }
-        }
-        const { stop_reason } = await stream.finalMessage();
-        if (stop_reason === 'refusal') return send({ type: 'error', error: 'La IA no puede ayudar con esa petición. Describe otro circuito.' });
-        if (stop_reason !== 'end_turn') throw new Error(`Respuesta incompleta: ${stop_reason}`);
-        const { problem, tests } = JSON.parse(reader.text) as { problem: string; tests: Test[] };
-        if (problem) return send({ type: 'error', error: problem });
-        if (!validCircuit(steps)) throw new Error('Circuito incompleto');
-        const count = (kind: string) => steps.filter(s => s.kind === kind).length;
-        const bits = (s: string, n: number) => s.length === n && /^[01]+$/.test(s);
-        send({ type: 'done', tests: tests.filter(t => bits(t.in, count('switch')) && bits(t.out, count('led'))) });
-      } catch (e) {
-        if (request.signal.aborted || stream.aborted) return;
-        console.error('build:', e);
-        const error = e instanceof Anthropic.AuthenticationError ? 'La clave de API del servidor no es válida.'
-          : e instanceof Anthropic.RateLimitError ? 'Hay demasiadas peticiones ahora mismo. Intenta de nuevo en un minuto.'
-          : e instanceof Anthropic.APIError ? 'La IA no está disponible ahora. Intenta de nuevo.'
-          : 'La IA dejó el circuito a medias. Intenta de nuevo.';
-        send({ type: 'error', error });
-      } finally {
-        try { controller.close(); } catch { /* el navegador ya cerró la conexión */ }
+  return relay<BuildEvent>(request, stream, 'La IA dejó el circuito a medias. Intenta de nuevo.', async (chunks, send) => {
+    const reader = stepReader(), steps: Step[] = [];
+    for await (const chunk of chunks) {
+      const { head, steps: fresh } = reader.push(chunk);
+      if (head && !head.problem) send({ type: 'plan', title: head.title, summary: head.summary });
+      for (const step of fresh) {
+        if (!validStep(step, steps)) throw new Error(`Paso inválido: ${JSON.stringify(step)}`);
+        steps.push(step);
+        send({ type: 'step', step });
       }
-    },
-    cancel() { stream.abort(); }, // si el usuario cancela, dejamos de generar
+    }
+    const { problem, tests } = JSON.parse(reader.text) as { problem: string; tests: Test[] };
+    if (problem) return send({ type: 'error', error: problem });
+    if (!validCircuit(steps)) throw new Error('Circuito incompleto');
+    const count = (kind: string) => steps.filter(s => s.kind === kind).length;
+    const bits = (s: string, n: number) => s.length === n && /^[01]+$/.test(s);
+    send({ type: 'done', tests: tests.filter(t => bits(t.in, count('switch')) && bits(t.out, count('led'))) });
   });
-  return new Response(body, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
 }

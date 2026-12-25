@@ -1,21 +1,13 @@
 // Función de servidor (Vercel): la clave de API nunca llega al navegador.
 import { CHALLENGES } from '../src/challenges.js';
-import { labelParts, truthTable, type Gate, type Kind, type Wire } from '../src/engine.js';
+import { labelParts, truthTable, type Gate, type Wire } from '../src/engine.js';
+import { fail, NO_KEY, validBoard } from './_shared.js';
 
-const KINDS: Kind[] = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led', 'chip'];
-
-// Valida también el interior de los chips.
-function valid(gates: Gate[], wires: Wire[], depth = 0): boolean {
-  return depth < 6 && Array.isArray(gates) && Array.isArray(wires) && gates.length <= 40 && wires.length <= 80 && wires.every(Boolean)
-    && gates.every(g => g && KINDS.includes(g.kind) && (g.kind !== 'chip' ? !g.chip
-      : !!g.chip && Array.isArray(g.chip.inputs) && Array.isArray(g.chip.outputs) && valid(g.chip.gates, g.chip.wires, depth + 1)));
-}
-const fail = (error: string, status = 400) => Response.json({ error }, { status });
 const bits = (b: boolean[]) => b.map(Number).join('');
 
 export async function POST(request: Request) {
   const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return fail('Falta configurar ANTHROPIC_API_KEY en el servidor.', 500);
+  if (!key) return fail(NO_KEY, 500);
 
   let body: { gates?: Gate[]; wires?: Wire[]; challenge?: string };
   try {
@@ -25,10 +17,10 @@ export async function POST(request: Request) {
   } catch { return fail('Petición inválida.'); }
 
   const { gates, wires, challenge } = body ?? {};
-  if (!gates || !wires || !valid(gates, wires) || !gates.length) return fail('Circuito inválido o demasiado grande.');
+  if (!gates || !wires || !validBoard(gates, wires) || !gates.length) return fail('Circuito inválido o demasiado grande.');
 
-  // Del cliente solo se aceptan etiquetas cortas como A0 o Cin: nada de texto libre llega al modelo.
-  const named = gates.map(g => ({ ...g, name: /^[A-Za-z][A-Za-z0-9]{0,5}$/.test(g.name ?? '') ? g.name : undefined }));
+  // Del cliente solo se aceptan etiquetas cortas como A0 o Cout_1: nada de texto libre llega al modelo.
+  const named = gates.map(g => ({ ...g, name: /^[A-Za-z]\w{0,11}$/.test(g.name ?? '') ? g.name : undefined }));
   const labels = labelParts(named);
   let count = 0;
   const name = new Map(named.map(g => [g.id, labels[g.id] ?? g.name ?? `G${++count}`]));

@@ -18,7 +18,7 @@ button { font: inherit; font-weight: 500; color: var(--text); background: var(--
 button:hover:enabled { background: var(--hover); border-color: var(--idle); }
 button:active:enabled { transform: translateY(1px); }
 button:disabled { opacity: .45; cursor: default; }
-:is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(button, input, textarea, .code li):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.go { background: var(--accent); border-color: var(--accent); color: var(--ink); font-weight: 700; white-space: nowrap; }
 button.go:hover:enabled { background: #9db0ff; border-color: #9db0ff; }
 input { font: inherit; width: 100%; padding: 8px 11px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; transition: border-color .15s; }
@@ -94,6 +94,33 @@ tr.now td:first-child { border-radius: 5px 0 0 5px; } tr.now td:last-child { bor
 .win.warn { font-size: 1rem; background: var(--bad); }
 @keyframes pop { from { transform: scale(.85); opacity: 0; } }
 
+/* Verilog: el mismo circuito, escrito. Los valores en vivo siguen la regla de color del tablero. */
+.verb[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+aside.editor { display: flex; width: 440px; animation: slide .3s ease-out; }
+@keyframes slide { from { opacity: 0; transform: translateX(24px); } }
+.verilog { display: flex !important; flex-direction: column; gap: 12px !important; flex: 1; min-width: 0; min-height: 0; border: 0 !important; }
+.verilog .bar h2 { font-size: 1.13rem; color: var(--text); }
+.verilog .ctl { width: 34px; font-size: 1.2rem; line-height: 1; }
+.verilog h3 { font-size: .93rem; font-weight: 600; } .verilog .ideas { flex-wrap: wrap; margin-top: -4px; overflow: visible; }
+.verilog .row .go { flex: 1; } .verilog .oops { color: var(--bad); }
+.code { position: relative; counter-reset: line; flex: 0 1 auto; min-height: 120px; margin: 0; padding: 8px 0; overflow: auto; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; font-size: .86rem; }
+.code li { position: relative; counter-increment: line; display: grid; grid-template-columns: 34px 1fr auto; align-items: start; padding: 2px 10px 2px 0; border-left: 3px solid transparent; transition: background .15s, border-color .15s; }
+.code li::before { content: counter(line); padding-right: 11px; text-align: right; font: .75rem/1.6rem var(--mono); color: var(--idle); }
+.code li:focus-visible { outline-offset: -2px; }
+.code code { padding-left: 1.6em; text-indent: -1.6em; font: 500 .86rem/1.5rem var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code .link { cursor: default; } .code .link:hover { background: var(--panel); }
+.code li.hot { background: var(--raised); border-color: var(--accent); }
+.code .key { color: var(--accent); } .code .op { color: #86c8f2; font-weight: 700; } .code .num { color: #c3b8ff; } .code .dot { color: var(--muted); } .code .rem { color: #8391bd; }
+.code .bit { min-width: 21px; margin: 2px 0 0 8px; text-align: center; font: 500 .8rem/1.25rem var(--mono); color: #8391bd; border: 1px solid var(--line); border-radius: 5px; transition: color .15s, border-color .15s; }
+.code .bit.one { color: var(--live); border-color: var(--live); }
+.code li p { grid-column: 2 / -1; margin: 1px 0 9px; font-size: .93rem; line-height: 1.45; color: #c3cbe6; animation: rise .3s ease-out; }
+.verilog textarea { flex: 1; min-height: 240px; padding: 12px 14px; font: 500 .86rem/1.55 var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; resize: none; tab-size: 2; }
+.verilog textarea[aria-invalid="true"] { border-color: var(--bad); }
+.react-flow__node.hot .gate::before, .react-flow__node.hot .chip::before { content: ''; position: absolute; inset: -9px -9px -21px; border: 2px solid var(--accent); border-radius: 12px; background: #8098ff1f; pointer-events: none; animation: ring .25s ease-out; }
+.react-flow__node.hot .chip::before { inset: -9px; }
+.react-flow__node.hot.dim { opacity: 1; }
+@keyframes ring { from { transform: scale(1.18); opacity: 0; } }
+
 /* Construir con IA: el tablero es una placa y la IA, la máquina que coloca las piezas. */
 .dock { position: relative; z-index: 1; padding: 14px 18px 16px; background: var(--panel); border-top: 1px solid var(--line); }
 .dock label { display: block; margin-bottom: 8px; font-size: 1.05rem; font-weight: 600; }
@@ -163,18 +190,22 @@ tr.now td:first-child { border-radius: 5px 0 0 5px; } tr.now td:last-child { bor
 [inert] > * { opacity: .45; } [inert] > * { transition: opacity .3s; }
 
 @media (max-width: 800px) {
-  .layout { flex-direction: column; overflow-y: auto; }
-  header { gap: 8px; padding: 8px 12px; } .score { display: none; }
+  .layout { flex-direction: column; overflow-y: auto; overflow-anchor: none; }
+  header { flex-wrap: nowrap; gap: 6px; padding: 8px 10px; } .score, .logo { display: none; } header button { padding: 7px 9px; font-size: .9rem; white-space: nowrap; }
+  h1 { flex: 1; min-width: 0; overflow: hidden; font-size: 1.03rem; white-space: nowrap; text-overflow: ellipsis; }
   nav { flex-direction: row; width: auto; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); } nav h2 { display: none; } nav button { min-width: 76px; }
   .stage { flex: none; min-height: calc(100dvh - 122px); }
   .stage > .react-flow { flex: 1 0 250px; }
   .layout > aside { width: auto; flex-shrink: 0; overflow: visible; border: 0; border-top: 1px solid var(--line); }
-  .dock { padding: 12px; } input, .row input { font-size: 16px; }
+  .layout.split .stage { min-height: 46dvh; }
+  .layout.split .stage:not(:has(.dock.on)) { position: sticky; top: 0; z-index: 2; height: 46dvh; border-bottom: 1px solid var(--line); } .layout.split .dock:not(.on) { display: none; }
+  .code { overflow: visible; min-height: 0; } .verilog textarea { flex: none; height: 46dvh; }
+  .dock { padding: 12px; } input, .row input { font-size: 16px; } .verilog textarea { font-size: 16px; }
   .step { gap: 10px; align-items: flex-start; } .step .part { flex-basis: 54px; height: 42px; } .step .count small { display: none; }
   .bar h2 { flex-basis: 100%; } .bar button:not(.ctl) { font-size: .9rem; padding: 7px 9px; }
   .proof { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .proof > *, .proof li { flex-shrink: 0; } .proof ul { flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .head i::after { display: none; }
-  .win, .dock *, .head *, .footprint, .scan i, .landing .gate > *, .react-flow__edge.fresh .react-flow__edge-path, .react-flow__edge.animated path { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
+  .win, .editor, .code *, .hot *, .hot ::before, .dock *, .head *, .footprint, .scan i, .landing .gate > *, .react-flow__edge.fresh .react-flow__edge-path, .react-flow__edge.animated path { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
