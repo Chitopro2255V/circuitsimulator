@@ -1,6 +1,6 @@
 // Puente entre el tablero y Verilog. Todo es determinista: la IA solo explica el código, no lo escribe ni lo lee.
 import { MAX_PARTS, wiresOf, type Step } from './build.js';
-import { labelParts, type Chip, type Gate, type Wire } from './engine.js';
+import { isInput, labelParts, type Chip, type Gate, type Wire } from './engine.js';
 
 const KEYWORDS = new Set(('module endmodule input output inout wire reg logic assign always always_comb always_ff initial begin end if else case casez casex endcase default for while '
   + 'parameter localparam posedge negedge and or not nand nor xor xnor buf function endfunction task endtask generate endgenerate genvar integer signed supply0 supply1 tri').split(' '));
@@ -55,29 +55,31 @@ export function toVerilog(circuit: Circuit, title = 'circuito') {
       const from = into(id, 'a');
       if (from && !nets.has(from)) { nets.set(from, nets.get(id)!); direct.set(from, id); }
     }
-    const wires: string[] = [], instances = new Map<string, string>();
+    const wires: string[] = [], regs: string[] = [], instances = new Map<string, string>();
     let count = 0;
     const auto = () => { for (;;) { const n = `w${++count}`, name = use(n); if (name === n) return name; } };
-    const declare = (key: string, name: () => string) => { if (!nets.has(key)) { nets.set(key, name()); wires.push(nets.get(key)!); } };
+    const declare = (key: string, name: () => string, list = wires) => { if (!nets.has(key)) { nets.set(key, name()); list.push(nets.get(key)!); } };
     for (const g of c.gates) {
       if (g.chip) {
         const pins = pinNames(g.chip), name = use(g.name ?? `u${instances.size + 1}`);
         instances.set(g.id, name);
         g.chip.outputs.forEach((_, i) => declare(`${g.id}:o${i}`, () => use(`${name}_${pins.outputs[i]}`)));
-      } else if (EXPR[g.kind]) declare(g.id, () => (g.name ? use(g.name) : auto()));
+      } else if (EXPR[g.kind] || g.kind === 'dff') declare(g.id, () => (g.name ? use(g.name) : auto()), g.kind === 'dff' ? regs : wires);
     }
     const read = (id: string, pin: string) => { const from = into(id, pin); return (from && nets.get(from)) ?? "1'b0"; }; // una entrada suelta vale 0
 
     add(`module ${module}(`);
-    const ports = [...c.inputs.map(id => ['input ', id]), ...c.outputs.map(id => ['output', id])];
-    ports.forEach(([dir, id], i) => add(`  ${dir} ${nets.get(id)}${i < ports.length - 1 ? ',' : ''}`, isTop ? [id] : [], isTop ? id : undefined));
+    const stored = new Set([...direct].filter(([from]) => gates.get(from)?.kind === 'dff').map(([, led]) => led)); // salidas que escribe un flip-flop
+    const ports = [...c.inputs.map(id => ['input ', id]), ...c.outputs.map(id => [stored.has(id) ? 'output reg' : 'output', id])];
+    ports.forEach(([dir, id], i) => add(`  ${dir} ${nets.get(id)}${stored.has(id) ? " = 1'b0" : ''}${i < ports.length - 1 ? ',' : ''}`, isTop ? [id] : [], isTop ? id : undefined));
     add(');');
     for (let i = 0; i < wires.length; i += 6) add(`  wire ${wires.slice(i, i + 6).join(', ')};`);
+    for (let i = 0; i < regs.length; i += 3) add(`  reg ${regs.slice(i, i + 3).map(n => `${n} = 1'b0`).join(', ')};`);
 
     // Orden de la señal: primero lo que cada pieza necesita. Los lazos se cortan solos.
     const seen = new Set<string>();
     const visit = (g: Gate) => {
-      if (seen.has(g.id) || g.kind === 'switch') return;
+      if (seen.has(g.id) || isInput(g)) return;
       seen.add(g.id);
       for (const w of c.wires) if (w.target === g.id && gates.has(w.source)) visit(gates.get(w.source)!);
       const name = nets.get(g.id)!;
@@ -88,13 +90,13 @@ export function toVerilog(circuit: Circuit, title = 'circuito') {
       } else if (g.kind === 'led') {
         if (![...direct.values()].includes(g.id)) add(`  assign ${name} = ${read(g.id, 'a')};`, isTop ? [g.id] : [], isTop ? g.id : undefined);
       } else {
-        const led = direct.get(g.id), label = g.name && g.name !== name ? ` ${g.name}` : '';
-        add(`  assign ${name} = ${EXPR[g.kind]!(read(g.id, 'a'), read(g.id, 'b'))};  // ${g.kind.toUpperCase()}${label}`, isTop ? (led ? [g.id, led] : [g.id]) : [], isTop ? g.id : undefined);
+        const led = direct.get(g.id), label = g.name && g.name !== name ? ` ${g.name}` : '', a = read(g.id, 'a'), b = read(g.id, 'b');
+        add(g.kind === 'dff' ? `  always @(posedge ${b}) ${name} <= ${a};  // flip-flop D` : `  assign ${name} = ${EXPR[g.kind]!(a, b)};  // ${g.kind.toUpperCase()}${label}`, isTop ? (led ? [g.id, led] : [g.id]) : [], isTop ? g.id : undefined);
       }
     };
     c.gates.forEach(visit);
     add('endmodule');
-    return Object.fromEntries(c.gates.filter(g => EXPR[g.kind]).map(g => [g.id, nets.get(g.id)!]));
+    return Object.fromEntries(c.gates.filter(g => EXPR[g.kind] || g.kind === 'dff').map(g => [g.id, nets.get(g.id)!]));
   }
   const nets = write(circuit, top, true);
   /** Nombre que recibe cada compuerta del tablero, para mostrarlo junto a ella. */
@@ -119,21 +121,27 @@ type Expr =
   | { t: 'bin'; op: Op; a: Expr; b: Expr }
   | { t: 'fold'; op: Op; a: Expr }
   | { t: 'cond'; c: Expr; a: Expr; b: Expr }
-  | { t: 'cat'; parts: Expr[] };
+  | { t: 'cat'; parts: Expr[] }
+  | { t: 'add'; a: Expr; b: Expr }
+  | { t: 'bit'; a: Expr; i: number }  // un solo bit de otra expresión
+  | { t: 'net'; bit: string };        // el valor actual de una señal
 type Op = 'and' | 'or' | 'xor';
-interface Net { hi?: number; lo?: number; dir?: 'input' | 'output' }
+/** Lo que puede ir dentro de un always con reloj. */
+type Stmt = { t: 'set'; to: Expr; from: Expr; line: number } | { t: 'if'; c: Expr; yes: Stmt[]; no: Stmt[]; line: number };
+interface Net { hi?: number; lo?: number; dir?: 'input' | 'output'; reg?: boolean }
 interface Module {
   name: string; line: number; ports: string[]; nets: Map<string, Net>;
   assigns: { to: Expr; from: Expr; line: number }[];
+  clocked: { clock: Expr; body: Stmt[]; line: number }[];
   instances: { module: string; name: string; pins: { port?: string; value?: Expr }[]; line: number }[];
 }
 
 const TOKEN = /(\s+|\/\/[^\n]*|\/\*[^]*?\*\/|`[^\n]*)|([A-Za-z_][\w$]*|\d*\s*'[bdhoBDHO]\s*[\da-fA-FxzXZ_]+|\d+|~&|~\||~\^|\^~|&&|\|\||[=!]==?|<<<?|>>>?|<=|>=|[^])/y;
-const PROCEDURAL = 'los bloques always, initial y las señales reg describen pasos o memoria con reloj. Aquí solo se dibuja lógica con assign.';
-const NO_ARITHMETIC = 'el tablero no tiene una pieza que sume, reste o compare. Escribe esa operación con ^, & y |.';
+const PROCEDURAL = 'aquí un bloque always solo puede ser "always @(posedge clk)", con <= e if dentro. Para la lógica sin reloj usa assign.';
+const NO_ARITHMETIC = 'el tablero suma con +, pero no resta, multiplica ni compara. Escribe esa operación con ^, & y |.';
 const WHY: Record<string, string> = {
-  ...Object.fromEntries(['always', 'always_comb', 'always_ff', 'initial', 'reg', 'logic', 'posedge', 'negedge', 'case', 'if', 'begin'].map(k => [k, PROCEDURAL])),
-  ...Object.fromEntries(['+', '-', '*', '/', '%', '==', '!=', '===', '!==', '<', '>', '<=', '>=', '<<', '>>', '<<<', '>>>'].map(k => [k, NO_ARITHMETIC])),
+  ...Object.fromEntries(['always', 'always_comb', 'always_ff', 'initial', 'posedge', 'negedge', 'case', 'casez', 'for', 'if', 'begin'].map(k => [k, PROCEDURAL])),
+  ...Object.fromEntries(['-', '*', '/', '%', '==', '!=', '===', '!==', '<', '>', '<=', '>=', '<<', '>>', '<<<', '>>>'].map(k => [k, NO_ARITHMETIC])),
   parameter: 'los parámetros todavía no se pueden dibujar.', '#': 'los retardos y parámetros (#) no se pueden dibujar.', inout: 'los puertos inout no se pueden dibujar.',
 };
 const PRIMITIVES: Record<string, [Op | '', boolean]> = { and: ['and', false], or: ['or', false], xor: ['xor', false], nand: ['and', true], nor: ['or', true], xnor: ['xor', true], buf: ['', false], not: ['', true] };
@@ -165,7 +173,7 @@ function parse(code: string) {
     return { hi, lo };
   };
 
-  const LEVELS: Record<string, Op | 'xnor'>[] = [{ '||': 'or' }, { '&&': 'and' }, { '|': 'or' }, { '^': 'xor', '~^': 'xnor', '^~': 'xnor' }, { '&': 'and' }];
+  const LEVELS: Record<string, Op | 'xnor' | 'add'>[] = [{ '||': 'or' }, { '&&': 'and' }, { '|': 'or' }, { '^': 'xor', '~^': 'xnor', '^~': 'xnor' }, { '&': 'and' }, { '+': 'add' }];
   const expr = (): Expr => {
     const c = binary(0);
     if (!eat('?')) return c;
@@ -177,6 +185,7 @@ function parse(code: string) {
     let a = binary(level + 1);
     while (Object.hasOwn(LEVELS[level], peek())) {
       const op = LEVELS[level][tokens[at++].text], b = binary(level + 1);
+      if (op === 'add') { a = { t: 'add', a, b }; continue; }
       const wrap = (x: Expr): Expr => (level < 2 ? { t: 'bool', a: x } : x);
       a = { t: 'bin', op: op === 'xnor' ? 'xor' : op, a: wrap(a), b: wrap(b) };
       if (op === 'xnor') a = { t: 'not', a };
@@ -213,7 +222,7 @@ function parse(code: string) {
   while (at < tokens.length) {
     const start = here();
     need('module');
-    const m: Module = { name: name('el nombre del módulo'), line: start, ports: [], nets: new Map(), assigns: [], instances: [] };
+    const m: Module = { name: name('el nombre del módulo'), line: start, ports: [], nets: new Map(), assigns: [], clocked: [], instances: [] };
     if (modules.has(m.name)) throw new Unsupported(`el módulo ${m.name} está repetido.`, start);
     const declare = (id: string, net: Net) => {
       const old = m.nets.get(id);
@@ -221,31 +230,63 @@ function parse(code: string) {
       if (old && !net.dir && !old.dir) throw new Unsupported(`${id} está declarada dos veces.`, here());
       m.nets.set(id, { ...old, ...net });
     };
+    /** `wire`, `reg` o nada. Un reg guarda valores y en el tablero siempre empieza en 0. */
+    const storage = (): Net => (eat('reg') || eat('logic') ? { reg: true } : (eat('wire'), {}));
+    const initial = () => {
+      if (!eat('=')) return;
+      const at0 = here(), start = expr();
+      if (start.t !== 'const' || start.value) throw new Unsupported('un reg solo puede empezar en 0: los flip-flops del tablero arrancan apagados.', at0);
+    };
+    const statement = (): Stmt[] => {
+      const line = here();
+      if (eat('begin')) { const all: Stmt[] = []; while (!eat('end')) all.push(...statement()); return all; }
+      if (eat('if')) {
+        need('('); const c = expr(); need(')');
+        const yes = statement();
+        return [{ t: 'if', c, yes, no: eat('else') ? statement() : [], line }];
+      }
+      if (peek() !== '{' && !isName()) stop('una señal, if o begin');
+      const to = unary();
+      if (peek() === '=') throw new Unsupported('dentro de un always con reloj se usa <= para guardar, no =.', here());
+      need('<=');
+      const from = expr();
+      need(';');
+      return [{ t: 'set', to, from, line }];
+    };
     const direction = () => (peek() === 'input' || peek() === 'output' ? tokens[at++].text as 'input' | 'output' : undefined);
     if (peek() === '#') stop('los puertos');
     if (eat('(')) {
       let net: Net = {};
       list(() => {
         const dir = direction();
-        if (dir) { eat('wire'); net = { dir, ...range() }; }
+        if (dir) net = { dir, ...storage(), ...range() };
         const id = name('un puerto como "input A"');
         m.ports.push(id);
         if (net.dir) declare(id, net);
+        if (net.reg) initial();
       }, ')');
     }
     need(';');
     while (!eat('endmodule')) {
       const line = here(), dir = direction();
-      if (dir || eat('wire')) {
-        if (dir) eat('wire');
-        const net: Net = { ...(dir && { dir }), ...range() };
+      if (dir || ['wire', 'reg', 'logic'].includes(peek())) {
+        const net: Net = { ...(dir && { dir }), ...storage(), ...range() };
         do {
           const id = name('un nombre');
           if (dir && !m.ports.includes(id)) throw new Unsupported(`${id} no aparece entre los puertos del módulo.`, line);
           declare(id, net);
-          if (!dir && eat('=')) m.assigns.push({ to: { t: 'id', name: id, line }, from: expr(), line });
+          if (net.reg) initial();
+          else if (!dir && eat('=')) m.assigns.push({ to: { t: 'id', name: id, line }, from: expr(), line });
         } while (eat(','));
         need(';');
+      } else if (eat('always') || eat('always_ff')) {
+        need('@'); need('(');
+        const down = eat('negedge');
+        if (!down && !eat('posedge')) throw new Unsupported(PROCEDURAL, line);
+        const at0 = signal(), clock: Expr = down ? { t: 'not', a: at0 } : at0;
+        if (peek() === 'or' || peek() === ',') throw new Unsupported('el always solo puede depender del reloj. Pon el reinicio dentro: if (reset) q <= 0;', here());
+        need(')');
+        m.clocked.push({ clock, body: statement(), line });
       } else if (eat('assign')) {
         do { const l = here(), to = unary(); need('='); m.assigns.push({ to, from: expr(), line: l }); } while (eat(','));
         need(';');
@@ -287,6 +328,22 @@ function parse(code: string) {
   return modules;
 }
 
+/** Puertos que llegan al reloj de un flip-flop, directamente o a través de otro módulo. */
+function clocksOf(m: Module, modules: Map<string, Module>, seen = new Set<Module>()): Set<string> {
+  const found = new Set(m.clocked.flatMap(({ clock }) => { const c = clock.t === 'not' ? clock.a : clock; return c.t === 'id' ? [c.name] : []; }));
+  if (seen.has(m)) return found;
+  seen.add(m);
+  for (const inst of m.instances) {
+    const child = modules.get(inst.module), inner = child && clocksOf(child, modules, seen);
+    inst.pins.forEach((p, i) => { if (p.value?.t === 'id' && inner?.has(p.port ?? child!.ports[i])) found.add(p.value.name); });
+  }
+  return found;
+}
+
+/** Una suma crece si hay espacio para su acarreo, también dentro de ?:. */
+const grows = (e: Expr): boolean => e.t === 'add' || (e.t === 'cond' && grows(e.a) && grows(e.b));
+/** Marca de un 1 fijo mientras se arma el circuito. */
+const ONE = '1';
 const weight = (c: Chip): number => c.gates.reduce((n, g) => n + (g.chip ? weight(g.chip) : 1), 0);
 
 /** Convierte un módulo en pasos. Cada módulo que usa dentro se vuelve un chip. */
@@ -314,7 +371,10 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
     steps.push({ a: '', b: '', stage: '', ...s });
     return s.id;
   };
-  for (const bit of inputs) push({ id: nameOf(bit), kind: 'switch', why: `Es una entrada (input) del módulo ${m.name}. En el tablero la controlas con un interruptor.` });
+  const clocks = clocksOf(m, modules);
+  for (const bit of inputs) push(clocks.has(bit)
+    ? { id: nameOf(bit), kind: 'clock', why: `Es el reloj del módulo ${m.name}. Cada vez que sube de 0 a 1, los flip-flops guardan su entrada.` }
+    : { id: nameOf(bit), kind: 'switch', why: `Es una entrada (input) del módulo ${m.name}. En el tablero la controlas con un interruptor.` });
 
   const width = (e: Expr): number | undefined => {
     if (e.t === 'id') {
@@ -325,11 +385,13 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
       return e.hi - e.lo! + 1;
     }
     if (e.t === 'const') return e.width;
-    if (e.t === 'bool' || e.t === 'fold') { width(e.a); return 1; }
+    if (e.t === 'net') return 1;
+    if (e.t === 'bool' || e.t === 'fold' || e.t === 'bit') { width(e.a); return 1; }
     if (e.t === 'not') return width(e.a);
     if (e.t === 'cat') return e.parts.reduce((n, p) => n + (width(p) ?? fail('dentro de { } cada número necesita su tamaño, como 1\'b0.')), 0);
     if (e.t === 'cond' && (width(e.c) ?? 1) !== 1) fail('la condición antes de ? debe ser de un solo bit.');
     const a = width(e.a), b = width(e.b);
+    if (e.t === 'add') return a && b ? Math.max(a, b) : a ?? b; // la suma sí mezcla tamaños
     if (a && b && a !== b) fail(`se combinan señales de ${a} y ${b} bits. Deben tener el mismo tamaño.`);
     return a ?? b;
   };
@@ -370,7 +432,7 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
   };
   const active = new Set<string>(), copies = new Map<string, Chip>();
 
-  const say = (ref: string) => (ref ? ref.replace(/:o(\d+)$/, (_, n) => `.${pinNames(copies.get(ref.split(':')[0])!).outputs[n]}`) : 'un 0 fijo');
+  const say = (ref: string) => (ref === ONE ? 'un 1 fijo' : ref ? ref.replace(/:o(\d+)$/, (_, n) => `.${pinNames(copies.get(ref.split(':')[0])!).outputs[n]}`) : 'un 0 fijo');
   const gate = (kind: 'and' | 'or' | 'xor' | 'nand' | 'nor' | 'not', id: () => string, a: string, b = '') => {
     const both = `${say(a)} y ${say(b)}`;
     const why = {
@@ -381,16 +443,36 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
       nor: () => `~( | ) es un OR negado, o sea una NOR: vale 1 solo cuando ${both} valen 0.`,
       not: () => `El operador ~ es una compuerta NOT: invierte ${say(a)}.`,
     }[kind]();
-    return push({ id: id(), kind, a, b, why });
+    return push({ id: id(), kind, a: real(a), b: real(b), why });
   };
+  // Un 0 fijo es un pin suelto. Un 1 fijo es un NOT con la entrada suelta, y solo se coloca si alguien lo necesita.
   let one = '';
+  const real = (ref: string) => (ref === ONE ? one ||= push({ id: fresh(), kind: 'not', why: 'Un NOT sin nada conectado recibe 0 y entrega un 1 fijo.' }) : ref);
+  // Estas versiones se ahorran la compuerta cuando una entrada es fija. Las usan ?:, if y la suma.
+  const not = (a: string, id = fresh) => (a === '' ? ONE : a === ONE ? '' : gate('not', id, a));
+  const and = (a: string, b: string, id = fresh) => (!a || !b ? '' : a === ONE ? b : b === ONE ? a : gate('and', id, a, b));
+  const or = (a: string, b: string, id = fresh) => (a === ONE || b === ONE ? ONE : !a ? b : !b ? a : gate('or', id, a, b));
+  const xor = (a: string, b: string, id = fresh) => (!a ? b : !b ? a : a === ONE ? not(b, id) : b === ONE ? not(a, id) : gate('xor', id, a, b));
   const inverse = new Map<string, string>();
+  /** Un bit de una suma: sus operandos, su suma parcial y el acarreo que le llega. */
+  const cells = new Map<Expr, { a: string; b: string; half: string; carry: string }[]>();
+  const cell = (e: Expr & { t: 'add' }, i: number) => {
+    if (!cells.has(e)) cells.set(e, []);
+    const list = cells.get(e)!;
+    for (let k = list.length; k <= i; k++) {
+      const bit = (x: Expr) => (!grows(x) && k >= (width(x) ?? 32) ? '' : evaluate(x, k)), last = list[k - 1];
+      const carry = last ? or(and(last.a, last.b), and(last.half, last.carry)) : '', a = bit(e.a), b = bit(e.b);
+      list.push({ a, b, half: xor(a, b), carry });
+    }
+    return list[i];
+  };
   const evaluate = (e: Expr, i: number, id = fresh): string => {
     switch (e.t) {
       case 'id': return resolve(selected(e)[i]);
-      case 'const': // un pin suelto vale 0, y un NOT con la entrada suelta vale 1
-        if (!((e.value >> i) & 1)) return '';
-        return one ||= push({ id: fresh(), kind: 'not', why: 'Un NOT sin nada conectado recibe 0 y entrega un 1 fijo.' });
+      case 'net': return resolve(e.bit);
+      case 'bit': return evaluate(e.a, e.i, id);
+      case 'add': { const { half, carry } = cell(e, i); return xor(half, carry, id); }
+      case 'const': return (e.value >> i) & 1 ? ONE : '';
       case 'not': {
         if (e.a.t === 'bin' && e.a.op !== 'xor') { const a = evaluate(e.a.a, i), b = evaluate(e.a.b, i); return gate(e.a.op === 'and' ? 'nand' : 'nor', id, a, b); }
         const a = evaluate(e.a, i);
@@ -405,10 +487,11 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
         return ref;
       }
       case 'cond': {
-        const c = evaluate(e.c, 0), yes = gate('and', fresh, c, evaluate(e.a, i));
-        if (!inverse.has(c)) inverse.set(c, gate('not', fresh, c));
-        const no = gate('and', fresh, inverse.get(c)!, evaluate(e.b, i));
-        return gate('or', id, yes, no);
+        const c = evaluate(e.c, 0);
+        if (c === ONE || !c) return evaluate(c ? e.a : e.b, i, id);
+        const yes = and(c, evaluate(e.a, i)), other = evaluate(e.b, i);
+        if (other && !inverse.has(c)) inverse.set(c, not(c));
+        return or(yes, and(inverse.get(c) ?? '', other), id);
       }
       case 'cat': {
         let k = i;
@@ -452,7 +535,7 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
       line = at;
       // Sus salidas ya tienen nombre: así un lazo que pasa por el chip no se queda esperando.
       for (const [bit, ref] of owned) done.set(bit, ref);
-      for (const s of sources) pins[s.pin] = evaluate(s.value, s.bit);
+      for (const s of sources) pins[s.pin] = real(evaluate(s.value, s.bit));
       push({ id, kind: 'chip', chip, pins, why: `Coloca una copia del módulo ${inst.module} y la llama ${inst.name}. Entre paréntesis va qué señal se conecta a cada pin.` });
       line = back;
     };
@@ -461,14 +544,44 @@ function elaborate(m: Module, modules: Map<string, Module>, chips: Map<string, C
   for (const a of m.assigns) {
     line = a.line;
     const to = target(a.to), w = width(a.from);
-    if (w && w !== to.length) fail(`a la izquierda hay ${to.length} ${to.length === 1 ? 'bit' : 'bits'} y a la derecha ${w}. Deben ser iguales.`);
+    if (w && w !== to.length && !(grows(a.from) && w < to.length)) fail(`a la izquierda hay ${to.length} ${to.length === 1 ? 'bit' : 'bits'} y a la derecha ${w}. Deben ser iguales.`);
     to.forEach((bit, i) => drive(bit, id => evaluate(a.from, i, id)));
+  }
+  // Un always con reloj: cada bit que guarda es un flip-flop D. Lo que no se asigna conserva su valor.
+  const next = (body: Stmt[], before: Map<string, Expr>) => {
+    const now = new Map(before), keep = (from: Map<string, Expr>, bit: string): Expr => from.get(bit) ?? { t: 'net', bit };
+    for (const s of body) {
+      line = s.line;
+      if (s.t === 'set') {
+        const to = target(s.to), w = width(s.from);
+        if (w && w !== to.length && !(grows(s.from) && w < to.length)) fail(`a la izquierda hay ${to.length} ${to.length === 1 ? 'bit' : 'bits'} y a la derecha ${w}. Deben ser iguales.`);
+        to.forEach((bit, i) => now.set(bit, { t: 'bit', a: s.from, i }));
+      } else {
+        width(s.c);
+        const yes = next(s.yes, now), no = next(s.no, now);
+        for (const bit of new Set([...yes.keys(), ...no.keys()])) if (yes.get(bit) !== no.get(bit)) now.set(bit, { t: 'cond', c: { t: 'bool', a: s.c }, a: keep(yes, bit), b: keep(no, bit) });
+      }
+    }
+    return now;
+  };
+  for (const { clock, body, line: at } of m.clocked) {
+    const stored = next(body, new Map());
+    line = at;
+    if (width(clock) !== 1) fail('el reloj debe ser de un solo bit.');
+    for (const [bit, value] of stored) {
+      const name = bit.split('[')[0];
+      if (!m.nets.get(name)!.reg) fail(`${name} guarda un valor en un always: decláralo como reg.`);
+      drive(bit, id => {
+        const a = evaluate(value, 0), b = evaluate(clock, 0), self = id();
+        return push({ id: self, kind: 'dff', a: real(a), b: real(b), why: `<= dentro de always @(posedge) es un flip-flop D: guarda ${say(a)} justo cuando ${say(b)} sube, y lo conserva hasta la siguiente subida.` });
+      });
+    }
   }
   for (const bit of [...drivers.keys()]) resolve(bit);
   places.forEach(place => place());
   for (const bit of outputs) {
     line = drivers.get(bit)?.line ?? m.line;
-    const a = resolve(bit);
+    const a = real(resolve(bit));
     push({ id: nameOf(bit), kind: 'led', a, why: `Es una salida (output) del módulo ${m.name}. El LED muestra el valor de ${say(a)}.` });
   }
   if (steps.reduce((n, s) => n + (s.chip ? weight(s.chip) : 1), 0) > 600) throw new Unsupported(`el módulo ${m.name} suma más de 600 piezas contando sus chips. Es demasiado para simularlo aquí.`);
@@ -485,7 +598,7 @@ function chipOf(m: Module, modules: Map<string, Module>, chips: Map<string, Chip
   return chips.get(m.name)!;
 }
 
-/** Lee Verilog combinacional. Si algo no se puede dibujar, `error` dice qué y en qué línea. */
+/** Lee Verilog combinacional y con reloj. Si algo no se puede dibujar, `error` dice qué y en qué línea. */
 export function fromVerilog(code: string): { title: string; steps: Step[]; error?: undefined } | { error: string } {
   try {
     if (code.length > 20000) throw new Unsupported('el código es demasiado largo para el tablero.');

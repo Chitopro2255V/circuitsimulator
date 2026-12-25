@@ -18,7 +18,7 @@ button { font: inherit; font-weight: 500; color: var(--text); background: var(--
 button:hover:enabled { background: var(--hover); border-color: var(--idle); }
 button:active:enabled { transform: translateY(1px); }
 button:disabled { opacity: .45; cursor: default; }
-:is(button, input, textarea, .code li):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(button, input, select, textarea, .code li, .tracks):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.go { background: var(--accent); border-color: var(--accent); color: var(--ink); font-weight: 700; white-space: nowrap; }
 button.go:hover:enabled { background: #9db0ff; border-color: #9db0ff; }
 input { font: inherit; width: 100%; padding: 8px 11px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; transition: border-color .15s; }
@@ -121,6 +121,27 @@ aside.editor { display: flex; width: 440px; animation: slide .3s ease-out; }
 .react-flow__node.hot.dim { opacity: 1; }
 @keyframes ring { from { transform: scale(1.18); opacity: 0; } }
 
+/* Reloj, flip-flop y diagrama de tiempo */
+svg text { fill: currentColor; stroke: none; font: 700 14px var(--mono); }
+.gate svg text { font-size: 12px; }
+.gate.dff.live svg text:last-child { fill: var(--live); }
+.lever.tick { padding: 0 11px 0 9px; } .lever.tick svg { width: 44px; height: 16px; fill: none; stroke: var(--idle); stroke-width: 3; overflow: visible; }
+.waves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 18px 12px; background: var(--panel); border-top: 1px solid var(--line); }
+.waves .bar h2 { font-size: 1.05rem; } .waves .bar button, .waves select { padding: 5px 11px; font-size: .9rem; }
+.waves .bar .ctl { width: 34px; height: auto; font-size: 1.1rem; line-height: 1.2; }
+.waves label { margin: 0 4px; font-size: .9rem; color: var(--muted); }
+select { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.waves .ideas { margin-top: 0; } .waves .ideas button { font-family: var(--mono); }
+.ideas button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.tracks { max-height: 168px; overflow: auto; overscroll-behavior-x: contain; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.track { display: flex; width: max-content; min-width: 100%; } .track + .track { border-top: 1px solid #1a2240; }
+.track.top { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.who { position: sticky; left: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 104px; flex-shrink: 0; padding: 0 8px 0 11px; font: 500 .84rem var(--mono); background: var(--panel); border-right: 1px solid var(--line); }
+.who .bit { min-width: 21px; text-align: center; font: 500 .8rem/1.25rem var(--mono); color: #8391bd; border: 1px solid var(--line); border-radius: 5px; } .who .bit.one { color: var(--live); border-color: var(--live); }
+.track:hover .who { background: var(--raised); }
+.track svg { display: block; flex-shrink: 0; fill: none; } .track path { stroke-width: 2; stroke-linejoin: round; }
+.track .low { stroke: var(--idle); } .track .high { stroke: var(--live); } .track .rise { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; } .track .cursor { stroke: var(--accent); stroke-width: 1.5; }
+
 /* Construir con IA: el tablero es una placa y la IA, la máquina que coloca las piezas. */
 .dock { position: relative; z-index: 1; padding: 14px 18px 16px; background: var(--panel); border-top: 1px solid var(--line); }
 .dock label { display: block; margin-bottom: 8px; font-size: 1.05rem; font-weight: 600; }
@@ -192,13 +213,15 @@ aside.editor { display: flex; width: 440px; animation: slide .3s ease-out; }
 @media (max-width: 800px) {
   .layout { flex-direction: column; overflow-y: auto; overflow-anchor: none; }
   header { flex-wrap: nowrap; gap: 6px; padding: 8px 10px; } .score, .logo { display: none; } header button { padding: 7px 9px; font-size: .9rem; white-space: nowrap; }
-  h1 { flex: 1; min-width: 0; overflow: hidden; font-size: 1.03rem; white-space: nowrap; text-overflow: ellipsis; }
+  h1 { flex: 1; min-width: 0; font-size: .95rem; line-height: 1.12; }
   nav { flex-direction: row; width: auto; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); } nav h2 { display: none; } nav button { min-width: 76px; }
   .stage { flex: none; min-height: calc(100dvh - 122px); }
   .stage > .react-flow { flex: 1 0 250px; }
   .layout > aside { width: auto; flex-shrink: 0; overflow: visible; border: 0; border-top: 1px solid var(--line); }
   .layout.split .stage { min-height: 46dvh; }
   .layout.split .stage:not(:has(.dock.on)) { position: sticky; top: 0; z-index: 2; height: 46dvh; border-bottom: 1px solid var(--line); } .layout.split .dock:not(.on) { display: none; }
+  .layout.split .stage:not(:has(.dock.on)) .waves { display: none; } /* tablero y código ya comparten la pantalla */
+  .waves { padding: 10px 12px; } .waves .bar h2 { flex: 1 0 calc(100% - 60px); order: -2; } .waves .bar .ctl { order: -1; } .waves label span { display: none; }
   .code { overflow: visible; min-height: 0; } .verilog textarea { flex: none; height: 46dvh; }
   .dock { padding: 12px; } input, .row input { font-size: 16px; } .verilog textarea { font-size: 16px; }
   .step { gap: 10px; align-items: flex-start; } .step .part { flex-basis: 54px; height: 42px; } .step .count small { display: none; }

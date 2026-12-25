@@ -144,12 +144,65 @@ endmodule`);
     expect(steps.map(s => [s.id, s.kind])).toEqual([['a', 'switch'], ['b', 'switch'], ['g1', 'and'], ['g2', 'or'], ['y', 'led']]);
   });
 
+  /** Pulsa el reloj `n` veces y lee las salidas, de la más significativa a la menos. */
+  const pulse = (steps: Step[], clock: string, n: number, on: (i: number) => Record<string, number> = () => ({})) => {
+    const c = asChip(steps), set = (levels: Record<string, number>) => c.gates.map(x => ({ ...x, on: !!levels[x.id] }));
+    let memory = evaluate(set({}), c.wires).values;
+    return Array.from({ length: n }, (_, i) => {
+      for (const level of [0, 1]) memory = evaluate(set({ ...on(i), [clock]: level }), c.wires, memory).values;
+      return [...c.outputs].reverse().map(id => Number(memory[id])).join('');
+    }).join(' ');
+  };
+
+  it('un contador con reinicio y habilitación cuenta en cada subida del reloj', () => {
+    const steps = read(`module contador(input clk, input reset, input en, output reg [1:0] q);
+  always @(posedge clk) begin
+    if (reset) q <= 0;
+    else if (en) q <= q + 1;
+  end
+endmodule`);
+    expect(steps.slice(0, 3).map(s => s.kind)).toEqual(['clock', 'switch', 'switch']);
+    expect(steps.filter(s => s.kind === 'dff')).toHaveLength(2);
+    expect(pulse(steps, 'clk', 7, i => ({ en: Number(i !== 2), reset: Number(i === 5) }))).toBe('01 10 10 11 00 00 01');
+  });
+
+  it('con <= todos los flip-flops guardan a la vez', () => {
+    const steps = read('module d(input clk, input x, output reg a, output reg b); always @(posedge clk) begin a <= x; b <= a; end endmodule');
+    expect(pulse(steps, 'clk', 3, i => ({ x: Number(i === 0) }))).toBe('01 10 00'); // b a
+  });
+
+  it('escribe el flip-flop como un always y lo vuelve a leer igual', () => {
+    const divider: Chip = { name: 'x', inputs: ['c'], outputs: ['q', 'r'],
+      gates: [g('c', 'clock'), g('n', 'not'), g('f', 'dff'), g('h', 'dff'), g('q', 'led'), g('r', 'led')],
+      wires: [w('c', 'f', 'b'), w('f', 'n'), w('n', 'f'), w('f', 'q'), w('f', 'h'), w('c', 'h', 'b'), w('h', 'r')] };
+    const { code, lines } = toVerilog({ ...divider, outputs: ['q'], gates: divider.gates.filter(x => x.id !== 'r'), wires: divider.wires.slice(0, 6) });
+    expect(code).toBe(['module circuito(', '  input  CLK,', "  output reg Q1 = 1'b0", ');', '  wire w1;', "  reg w2 = 1'b0;",
+      '  always @(posedge CLK) Q1 <= w1;  // flip-flop D', '  assign w1 = ~Q1;  // NOT', '  always @(posedge CLK) w2 <= Q1;  // flip-flop D', 'endmodule'].join('\n'));
+    expect(lines[6]).toMatchObject({ ids: ['f', 'q'], net: 'f' });
+    const steps = read(toVerilog(divider).code);
+    expect(steps[0]).toMatchObject({ id: 'CLK', kind: 'clock' });
+    expect(pulse(steps, 'CLK', 4)).toBe('01 10 01 10');
+  });
+
+  it('suma con + y guarda el acarreo si hay espacio', () => {
+    const steps = read('module s(input [1:0] A, input [1:0] B, input ci, output [1:0] S, output co); assign {co, S} = A + B + ci; endmodule');
+    for (const r of truthTable(asChip(steps).gates, wiresOf(steps), ['A1', 'A0', 'B1', 'B0', 'ci'], ['co', 'S1', 'S0'])) {
+      const n = (b: boolean[]) => b.reduce((x, v) => x * 2 + Number(v), 0);
+      expect(n(r.out)).toBe(n(r.in.slice(0, 2)) + n(r.in.slice(2, 4)) + Number(r.in[4]));
+    }
+  });
+
   it('explica qué no entiende y en qué línea', () => {
     const t = (body: string, ports = 'input a, input b, output y') => error(`module t(${ports});\n${body}\nendmodule`);
     expect(error('')).toMatch(/al menos un módulo/);
-    expect(t('always @(posedge a) y <= b;')).toMatch(/^Línea 2: los bloques always/);
-    expect(t('', 'input a, output reg y')).toMatch(/^Línea 1: los bloques always/);
-    expect(t('assign y = a + b;')).toMatch(/^Línea 2: el tablero no tiene/);
+    expect(t('always @(*) y = a;')).toMatch(/^Línea 2: aquí un bloque always solo puede ser/);
+    expect(t('always @(posedge a) y <= b;')).toMatch(/^Línea 2: y guarda un valor en un always: decláralo como reg/);
+    const flop = (body: string) => t(body, 'input a, input b, output reg y');
+    expect(flop('always @(posedge a) y = b;')).toMatch(/se usa <= para guardar/);
+    expect(flop('always @(posedge a or posedge b) y <= b;')).toMatch(/solo puede depender del reloj/);
+    expect(flop('always @(posedge a) y <= b;\nassign y = b;')).toMatch(/recibe valor dos veces/);
+    expect(t("always @(posedge a) y <= b;", "input a, input b, output reg y = 1'b1")).toMatch(/solo puede empezar en 0/);
+    expect(t('assign y = a - b;')).toMatch(/^Línea 2: el tablero suma con \+, pero no resta/);
     expect(t('assign y = a &;')).toMatch(/esperaba una señal y encontré ";"/);
     expect(t('assign y = a & b')).toMatch(/^Línea 3: esperaba ";"/);
     expect(t('assign y = a & c;')).toMatch(/c no está declarada/);

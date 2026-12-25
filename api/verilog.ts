@@ -3,10 +3,10 @@
 // del circuito: el navegador no puede enviar texto libre al modelo.
 import Anthropic from '@anthropic-ai/sdk';
 import { stepReader } from '../src/build.js';
-import type { Gate, Wire } from '../src/engine.js';
+import { isInput, type Gate, type Wire } from '../src/engine.js';
 import { toVerilog, type NoteEvent } from '../src/verilog.js';
 import { modelFor, quick } from './_models.js';
-import { fail, limiter, NO_KEY, object, relay, text, validBoard } from './_shared.js';
+import { fail, limiter, NO_KEY, object, relay, spentToday, text, validBoard } from './_shared.js';
 
 const MAX_LINES = 120;
 const SCHEMA = object({
@@ -16,8 +16,8 @@ const SCHEMA = object({
 const SYSTEM = `Enseñas Verilog a alguien que nunca lo ha visto, pero que ya sabe armar circuitos con compuertas en un tablero visual. Recibes el código de su circuito con las líneas numeradas y explicas cada una.
 
 - Explica todas las líneas numeradas, en orden (salvo las que solo dicen ");"), con una o dos frases cortas cada una. Usa español claro y texto plano.
-- Relaciona el código con el tablero: input es un interruptor, output es un LED, wire es un cable interno, cada assign es una compuerta y cada copia de un módulo es un chip.
-- La primera vez que aparezca algo nuevo (module, input, output, wire, assign, endmodule, los operadores & | ^ ~, 1'b0, la copia de un módulo, un comentario //), explica qué significa. Cuando se repita, di solo qué hace en este circuito, sin volver a definirlo.
+- Relaciona el código con el tablero: input es un interruptor (o un reloj, si aparece en un posedge), output es un LED, wire es un cable interno, cada assign es una compuerta y cada copia de un módulo es un chip. Cada always @(posedge …) es un flip-flop D, que guarda el valor de la derecha justo cuando el reloj sube, y reg es una señal que recuerda y empieza en 0.
+- La primera vez que aparezca algo nuevo (module, input, output, wire, reg, assign, always, posedge, <=, endmodule, los operadores & | ^ ~, 1'b0, la copia de un módulo, un comentario //), explica qué significa. Cuando se repita, di solo qué hace en este circuito, sin volver a definirlo.
 - Habla de las señales por su nombre y di para qué sirven en este circuito.`;
 const tooMany = limiter(15);
 
@@ -31,12 +31,14 @@ export async function POST(request: Request) {
     if (raw.length > 40000) return fail('El circuito es demasiado grande para explicarlo.');
     const { gates, wires, title } = JSON.parse(raw) as { gates: Gate[]; wires: Wire[]; title?: string };
     if (!validBoard(gates, wires)) return fail('Circuito inválido o demasiado grande.');
-    const ids = (kind: string) => gates.filter(g => g.kind === kind).map(g => g.id);
-    if (!ids('switch').length || !ids('led').length) return fail('Agrega al menos un interruptor y un LED.');
-    code = toVerilog({ gates, wires, inputs: ids('switch'), outputs: ids('led') }, title ? String(title) : undefined).lines.map(l => l.text);
+    const inputs = gates.filter(isInput).map(g => g.id), outputs = gates.filter(g => g.kind === 'led').map(g => g.id);
+    if (!inputs.length || !outputs.length) return fail('Agrega al menos una entrada y un LED.');
+    code = toVerilog({ gates, wires, inputs, outputs }, title ? String(title) : undefined).lines.map(l => l.text);
   } catch { return fail('Petición inválida.'); }
   if (code.length > MAX_LINES) return fail(`El código pasa de ${MAX_LINES} líneas. Prueba con un circuito más pequeño.`);
   if (tooMany(request)) return fail('Has pedido varias explicaciones seguidas. Espera unos minutos y vuelve a intentarlo.', 429);
+  const spent = await spentToday(request, 'verilog', 'explicaciones de Verilog');
+  if (spent) return fail(spent, 429);
 
   const model = modelFor('verilog');
   const stream = new Anthropic({ apiKey }).beta.messages.stream({

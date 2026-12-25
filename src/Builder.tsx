@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ViewportPortal } from '@xyflow/react';
 import { readBits, refsOf, sizeOf, type Step } from './build';
+import { isInput } from './engine';
 import { GateSymbol, NAMES, pinLabels, type CircuitNode } from './nodes';
 import type { Builder } from './useBuilder';
 
-const IDEAS = ['Un sumador de 4 bits', 'Un comparador de 2 bits', 'Un latch SR', 'Un decodificador de 2 a 4', 'Un multiplexor de 2 a 1'];
+const IDEAS = ['Un sumador de 4 bits', 'Un contador de 2 bits', 'Un flip-flop D', 'Un comparador de 2 bits', 'Un latch SR', 'Un decodificador de 2 a 4', 'Un multiplexor de 2 a 1'];
 const PLAY = 'M7 4L20 12L7 20Z', PAUSE = 'M6 4H10V20H6ZM14 4H18V20H14Z', BACK = 'M18 4L8 12L18 20ZM5 4H7V20H5Z', NEXT = 'M6 4L16 12L6 20ZM17 4H19V20H17Z';
 const Icon = ({ d }: { d: string }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>;
 const full = (s: Step) => `${NAMES[s.kind]} ${s.id}`;
@@ -75,7 +76,7 @@ export function BuildDock({ builder: b, onBuild }: { builder: Builder; onBuild: 
   const submit = (text: string) => { setPrompt(text); onBuild(text); };
   const good = b.results.filter(r => r.ok).length, step = b.steps[b.phase === 'done' ? b.spot : b.placed - 1];
 
-  const ids = (kind: string) => b.steps.filter(s => s.kind === kind).map(s => s.id);
+  const ins = b.steps.filter(isInput).map(s => s.id), outs = b.steps.filter(s => s.kind === 'led').map(s => s.id), clocked = b.steps.some(s => s.kind === 'dff');
 
   if (b.phase === 'idle') return (
     <section className="dock" aria-label="Construir con IA">
@@ -119,14 +120,14 @@ export function BuildDock({ builder: b, onBuild }: { builder: Builder; onBuild: 
         {b.phase === 'build' && (step ? <StepCard step={step} steps={b.steps} n={b.placed} total={b.complete ? String(b.steps.length) : '…'} />
           : <p>La IA está eligiendo las compuertas y cómo conectarlas. <Seconds /></p>)}
         {b.phase === 'done' && (step ? <StepCard step={step} steps={b.steps} n={b.spot + 1} total={String(b.steps.length)} /> : <p>{b.summary} Toca una pieza de la cinta para repasar su explicación.</p>)}
-        {b.phase === 'test' && <p>Autoprueba: el simulador mueve los interruptores y compara cada salida con la esperada.</p>}
+        {b.phase === 'test' && <p>{clocked ? 'Autoprueba: en cada caso el reloj sube una vez y el simulador compara el nuevo estado con el esperado.' : 'Autoprueba: el simulador mueve los interruptores y compara cada salida con la esperada.'}</p>}
       </div>
 
       {(b.phase === 'test' || b.phase === 'done') && !!b.results.length && (
         <div className="proof">
           {b.phase === 'done' && <strong className={good === b.results.length ? 'ok' : 'bad'}>{good} de {b.results.length} pruebas correctas</strong>}
           <ul>{b.results.map((r, i) => (
-            <li key={i} className={b.phase === 'test' && i > b.test ? 'wait' : r.ok ? 'ok' : 'bad'} >{readBits(ids('switch'), r.in)}<i>→</i>{readBits(ids('led'), r.got)}{!r.ok && <em>se esperaba {readBits(ids('led'), r.out)}</em>}</li>
+            <li key={i} className={b.phase === 'test' && i > b.test ? 'wait' : r.ok ? 'ok' : 'bad'} >{readBits(ins, r.in)}<i>→</i>{readBits(outs, r.got)}{!r.ok && <em>se esperaba {readBits(outs, r.out)}</em>}</li>
           ))}</ul>
           {b.phase === 'done' && good < b.results.length && <button onClick={() => onBuild(prompt)}>Pedir otro diseño</button>}
         </div>

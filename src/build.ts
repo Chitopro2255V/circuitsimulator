@@ -1,14 +1,14 @@
 // Construcción guiada por la IA: lógica pura que comparten el servidor y el navegador.
-import { evaluate, type Chip, type Gate, type Values, type Wire } from './engine.js';
+import { isClocked, isInput, play, type Chip, type Gate, type Wire } from './engine.js';
 
-export const PART_KINDS = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led'] as const;
+export const PART_KINDS = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led', 'clock', 'dff'] as const;
 export type PartKind = typeof PART_KINDS[number];
 /**
- * Un paso coloca una pieza y conecta sus entradas `a` y `b` (vacías si no las usa).
+ * Un paso coloca una pieza y conecta sus entradas `a` y `b` (vacías si no las usa). En un flip-flop son D y el reloj.
  * Un chip, que solo llega desde Verilog, usa `pins`. La salida n de un chip se escribe `id:on`.
  */
 export interface Step { id: string; kind: PartKind | 'chip'; a: string; b: string; stage: string; why: string; chip?: Chip; pins?: string[] }
-/** Bits en el orden en que se declararon los interruptores y los LEDs. */
+/** Bits en el orden en que se declararon las entradas (interruptores y relojes) y los LEDs. */
 export interface Test { in: string; out: string }
 export interface Point { x: number; y: number }
 /** Mensajes que el servidor envía, uno por línea. */
@@ -20,7 +20,7 @@ export type BuildEvent =
 
 export const MAX_PARTS = 40; // el mismo límite que acepta el tutor
 const ID = /^[A-Za-z][A-Za-z0-9]{0,5}$/;
-export const pinsOf = (kind: PartKind) => (kind === 'switch' ? [] : kind === 'not' || kind === 'led' ? ['a'] : ['a', 'b']) as ('a' | 'b')[];
+export const pinsOf = (kind: PartKind) => (isInput({ kind }) ? [] : kind === 'not' || kind === 'led' ? ['a'] : ['a', 'b']) as ('a' | 'b')[];
 
 /** Entradas conectadas de una pieza. */
 export const refsOf = (s: Step) => (s.kind === 'chip' ? s.pins!.map((ref, i) => ({ pin: `i${i}`, ref })) : pinsOf(s.kind).map(pin => ({ pin: pin as string, ref: s[pin] })))
@@ -35,7 +35,7 @@ export function validStep(s: Step, earlier: Step[]) {
 /** Comprueba el circuito completo: todo conectado, con entradas y salidas. */
 export function validCircuit(steps: Step[]) {
   const sources = new Set(steps.filter(s => s.kind !== 'led').map(s => s.id));
-  return ['switch', 'led'].every(k => steps.some(s => s.kind === k))
+  return steps.some(isInput) && steps.some(s => s.kind === 'led') && (steps.some(s => s.kind === 'clock') || !steps.some(s => s.kind === 'dff'))
     && steps.every(s => pinsOf(s.kind as PartKind).every(p => sources.has(s[p])));
 }
 
@@ -45,15 +45,19 @@ export function wiresOf(steps: Step[]): (Wire & { targetHandle: string })[] {
   return steps.flatMap(s => refsOf(s).filter(r => placed.has(r.source)).map(r => ({ source: r.source, ...(r.out && { sourceHandle: r.out }), target: s.id, targetHandle: r.pin })));
 }
 
+export const toGates = (steps: Step[]) => steps.map((s): Gate => ({ id: s.id, kind: s.kind, chip: s.chip }));
+/** Niveles que recorre una prueba. Con flip-flops, un 1 en el reloj es un pulso: primero los datos con el reloj en 0 y luego la subida. */
+export function framesOf(steps: Step[], bits: string) {
+  const inputs = steps.filter(isInput), low = inputs.map((s, i) => (s.kind === 'clock' ? '0' : bits[i])).join('');
+  return isClocked(toGates(steps)) && low !== bits ? [low, bits] : [bits];
+}
 /** Corre los casos en orden sobre el motor real, conservando la memoria entre uno y otro. */
 export function runTests(steps: Step[], tests: Test[]) {
-  const inputs = steps.filter(s => s.kind === 'switch').map(s => s.id), outputs = steps.filter(s => s.kind === 'led').map(s => s.id);
-  let memory: Values = {};
-  return tests.map(t => {
-    const gates = steps.map((s): Gate => ({ id: s.id, kind: s.kind, chip: s.chip, on: t.in[inputs.indexOf(s.id)] === '1' }));
-    const { values, stable } = evaluate(gates, wiresOf(steps), memory);
-    memory = values;
-    const got = outputs.map(id => Number(values[id])).join('');
+  const ids = (is: (s: Step) => boolean) => steps.filter(is).map(s => s.id), frames = tests.map(t => framesOf(steps, t.in));
+  const seen = play(toGates(steps), wiresOf(steps), ids(isInput), ids(s => s.kind === 'led'), frames.flat());
+  let at = -1;
+  return tests.map((t, i) => {
+    const { out: got, stable } = seen[at += frames[i].length];
     return { ...t, got, ok: stable && got === t.out };
   });
 }
@@ -136,7 +140,7 @@ function spread(wanted: number[], gaps: number[]) {
 export function layout(steps: Step[]) {
   const rank = new Map<string, number>();
   const gates = steps.filter(s => s.kind !== 'led');
-  for (const s of gates) rank.set(s.id, s.kind === 'switch' ? 0 : 1 + Math.max(0, ...refsOf(s).map(r => rank.get(r.source) ?? 0)));
+  for (const s of gates) rank.set(s.id, isInput(s) ? 0 : 1 + Math.max(0, ...refsOf(s).map(r => rank.get(r.source) ?? 0)));
   const last = Math.max(0, ...rank.values()) + 1;
   for (const s of steps) if (s.kind === 'led') rank.set(s.id, last);
 

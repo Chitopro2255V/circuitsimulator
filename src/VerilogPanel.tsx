@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Gate, Values, Wire } from './engine';
+import { isInput, type Gate, type Values, type Wire } from './engine';
 import { OFFLINE, readEvents } from './stream';
 import type { NoteEvent, toVerilog } from './verilog';
 
@@ -44,9 +44,20 @@ module iguales(
 );
   assign Igual = ~(A[1] ^ B[1]) & ~(A[0] ^ B[0]);
 endmodule`],
+  ['Contador con reloj', `// Suma 1 en cada subida del reloj
+module contador(
+  input  clk,
+  input  reset,
+  output reg [1:0] Q
+);
+  always @(posedge clk) begin
+    if (reset) Q <= 0;
+    else       Q <= Q + 1;
+  end
+endmodule`],
 ];
 
-const TOKEN = /(\/\/.*)|\b(module|endmodule|input|output|wire|assign)\b|(\d+'b\d+)|([&|^~=?:]+)|([^\s\w]+)/g;
+const TOKEN = /(\/\/.*)|\b(module|endmodule|input|output|wire|reg|assign|always|posedge)\b|(\d+'b\d+)|([&|^~=?:<@]+)|([^\s\w]+)/g;
 /** Colorea una línea. Solo reconoce lo que `toVerilog` escribe. */
 function Colored({ text }: { text: string }) {
   const out: React.ReactNode[] = [];
@@ -80,7 +91,7 @@ export function VerilogPanel({ verilog, circuit, title, values, hot, onHot, busy
   const [notes, setNotes] = useState<Notes>();
   const request = useRef<AbortController>(null);
   const list = useRef<HTMLOListElement>(null), editor = useRef<HTMLTextAreaElement>(null);
-  const ready = ['switch', 'led'].every(k => circuit.gates.some(g => g.kind === k));
+  const ready = circuit.gates.some(isInput) && circuit.gates.some(g => g.kind === 'led');
   const fresh = notes?.code === code ? notes : undefined;
 
   // Si el circuito cambia, la explicación ya no le corresponde.
@@ -141,14 +152,14 @@ export function VerilogPanel({ verilog, circuit, title, values, hot, onHot, busy
       </div>
       <h3>Ejemplos</h3>
       <div className="ideas">{EXAMPLES.map(([name, text]) => <button key={name} onClick={() => edit(text)}>{name}</button>)}</div>
-      <p className="note">Se dibuja la lógica escrita con assign, módulos y compuertas como and(y, a, b). Todavía no se admiten always, reg ni operaciones como + y &lt;.</p>
+      <p className="note">Se dibujan assign, sumas con +, módulos y bloques always @(posedge clk). Todavía no se admiten restas, comparaciones ni case.</p>
     </section>
   );
 
   return (
     <section className="verilog">
       {top}
-      {busy ? <p className="note">El código se escribe a medida que cada pieza llega al tablero.</p> : !ready ? <p className="note">Coloca al menos un interruptor y un LED. Aquí aparecerá tu circuito escrito en Verilog, el lenguaje con el que se diseñan los chips.</p>
+      {busy ? <p className="note">El código se escribe a medida que cada pieza llega al tablero.</p> : !ready ? <p className="note">Coloca al menos una entrada (interruptor o reloj) y un LED. Aquí aparecerá tu circuito escrito en Verilog, el lenguaje con el que se diseñan los chips.</p>
         : <p className="note">{fresh?.intro || 'Tu circuito escrito como código. Señala una línea para ver su pieza en el tablero.'}</p>}
       <ol className="code" ref={list} onMouseLeave={() => onHot([])}>
         {lines.map((l, i) => {

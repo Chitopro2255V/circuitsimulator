@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { layout, PART, readBits, runTests, stepReader, validCircuit, validStep, wiresOf, type BuildEvent, type PartKind, type Step } from './build';
+import { framesOf, layout, PART, readBits, runTests, stepReader, validCircuit, validStep, wiresOf, type BuildEvent, type PartKind, type Step } from './build';
 
 const step = (id: string, kind: PartKind, a = '', b = ''): Step => ({ id, kind, a, b, stage: '', why: '' });
 const adder = [
@@ -49,6 +49,22 @@ describe('circuitos de la IA', () => {
         expect(ys).toEqual([...ys].sort((a, b) => a - b));
       }
     }
+  });
+
+  // Contador de 2 bits: q0 cambia siempre y q1 cuando q0 vale 1.
+  const counter = [step('CLK', 'clock'), step('q0', 'dff', 'n0', 'CLK'), step('q1', 'dff', 'x1', 'CLK'), step('n0', 'not', 'q0'), step('x1', 'xor', 'q1', 'q0'),
+    step('Q0', 'led', 'q0'), step('Q1', 'led', 'q1')];
+
+  it('comprueba un circuito con reloj por su secuencia de estados', () => {
+    expect(validCircuit(counter)).toBe(true);
+    expect(validCircuit([step('D', 'switch'), step('q', 'dff', 'D', 'D'), step('Q', 'led', 'q')])).toBe(false); // sin reloj
+    const states = ['10', '01', '11', '00', '10'].map(out => ({ in: '1', out })); // 1, 2, 3, 0, 1
+    expect(runTests(counter, states).every(t => t.ok)).toBe(true);
+    expect(runTests(counter, [{ in: '1', out: '10' }, { in: '1', out: '11' }]).map(t => t.ok)).toEqual([true, false]);
+    // También se entiende un caso por nivel: subir y bajar el reloj por separado.
+    expect(runTests(counter, [{ in: '1', out: '10' }, { in: '0', out: '10' }, { in: '1', out: '01' }]).every(t => t.ok)).toBe(true);
+    expect(framesOf(counter, '1')).toEqual(['0', '1']);
+    expect(framesOf(adder, '11111111')).toHaveLength(1);
   });
 
   it('muestra los bits agrupados por número', () => {
@@ -127,5 +143,34 @@ describe('POST /api/build', () => {
     const codes = [];
     for (let i = 0; i < 9; i++) codes.push((await call({ prompt: 'un latch' }, sse(JSON.stringify(reply)))).status);
     expect(codes).toEqual([...Array(8).fill(200), 429]);
+  });
+
+  it('limita los circuitos por visitante y por día, sin guardar lo que escribió', async () => {
+    const store = new Map<string, unknown>(), ttl: number[] = [];
+    vi.doMock('@vercel/functions', async original => ({ ...await original<object>(), getCache: (o: { namespace: string }) => ({
+      get: async (k: string) => store.get(o.namespace + k) ?? null,
+      set: async (k: string, v: unknown, x: { ttl: number }) => { store.set(o.namespace + k, v); ttl.push(x.ttl); } }) }));
+    vi.stubEnv('LIMIT_BUILD', '2');
+    const from = async (ip: string) => {
+      const { POST } = await import('../api/build');
+      const fake = vi.fn(async (..._: unknown[]) => sse(JSON.stringify(reply)));
+      vi.stubGlobal('fetch', fake);
+      const r = await POST(new Request('http://x', { method: 'POST', headers: { 'x-forwarded-for': ip }, body: JSON.stringify({ prompt: 'mi latch secreto' }) }));
+      const text = await r.text();
+      return [r.status, fake.mock.calls.length, text] as const;
+    };
+    const seen = [];
+    for (let i = 0; i < 3; i++) { vi.resetModules(); seen.push(await from('1.1.1.1')); } // cada vez es otra instancia: el conteo es compartido
+    expect(seen.map(s => s.slice(0, 2))).toEqual([[200, 1], [200, 1], [429, 0]]);
+    expect(JSON.parse(seen[2][2]).error).toMatch(/máximo de 2 construcciones con IA por día.*24 horas/);
+    expect((await from('2.2.2.2'))[0]).toBe(200);
+    expect(JSON.stringify([...store])).not.toMatch(/secreto/);
+    expect(Math.max(...ttl)).toBeLessThanOrEqual(86400);
+
+    vi.setSystemTime(Date.now() + 25 * 3600_000); // al día siguiente vuelve a empezar
+    vi.resetModules();
+    expect((await from('1.1.1.1'))[0]).toBe(200);
+    vi.useRealTimers();
+    vi.doUnmock('@vercel/functions');
   });
 });

@@ -1,11 +1,12 @@
 // Lo que comparten las funciones de servidor. El guion bajo evita que Vercel lo publique como ruta.
 import Anthropic from '@anthropic-ai/sdk';
+import { getCache } from '@vercel/functions';
 import type { Gate, Kind, Wire } from '../src/engine.js';
 
 export const fail = (error: string, status = 400) => Response.json({ error }, { status });
 export const NO_KEY = 'Falta configurar ANTHROPIC_API_KEY en el servidor.';
 
-const KINDS: Kind[] = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led', 'chip'];
+const KINDS: Kind[] = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led', 'chip', 'clock', 'dff'];
 /** Revisa un circuito que llega del navegador, incluido el interior de los chips. */
 export function validBoard(gates: Gate[], wires: Wire[], depth = 0): boolean {
   return depth < 6 && Array.isArray(gates) && Array.isArray(wires) && gates.length <= 40 && wires.length <= 80 && wires.every(Boolean)
@@ -13,17 +14,46 @@ export function validBoard(gates: Gate[], wires: Wire[], depth = 0): boolean {
       : !!g.chip && Array.isArray(g.chip.inputs) && Array.isArray(g.chip.outputs) && validBoard(g.chip.gates, g.chip.wires, depth + 1)));
 }
 
-/** Freno sencillo por visitante. Vive en la memoria de cada instancia, así que no sustituye a un límite de gasto en la cuenta. */
+const visitor = (request: Request) => request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'local';
+
+/** Freno por visitante contra ráfagas. Vive en la memoria de cada instancia. */
 export function limiter(limit: number, window = 10 * 60_000) {
   const recent = new Map<string, number[]>();
   return (request: Request) => {
-    const who = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'local', now = Date.now();
+    const who = visitor(request), now = Date.now();
     for (const [k, times] of recent) if (now - times[times.length - 1] > window) recent.delete(k);
     const times = (recent.get(who) ?? []).filter(t => now - t < window);
     if (times.length >= limit) return true;
     recent.set(who, [...times, now]);
     return false;
   };
+}
+
+/** Usos por visitante cada 24 horas. Se cambian en Vercel con estas variables de entorno. */
+const DAILY = { build: ['LIMIT_BUILD', 20], verilog: ['LIMIT_VERILOG', 30], explain: ['LIMIT_EXPLAIN', 40] } as const;
+export function dailyLimit(task: keyof typeof DAILY) {
+  const [name, usual] = DAILY[task], n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : usual;
+}
+
+const DAY = 24 * 60 * 60_000;
+/**
+ * Cuenta un uso y devuelve un aviso si el visitante ya gastó los de hoy.
+ * El conteo está en la caché de Vercel, que comparten todas las instancias y sobrevive a cada publicación.
+ * Solo se guarda un número y su hora de vencimiento, bajo un hash de la IP; nunca lo que escribió el usuario.
+ */
+export async function spentToday(request: Request, task: keyof typeof DAILY, what: string) {
+  const limit = dailyLimit(task), now = Date.now();
+  try {
+    const cache = getCache({ namespace: 'uso' }), key = `${task}:${visitor(request)}`;
+    const seen = await cache.get(key) as { n: number; until: number } | null | undefined;
+    const use = seen && seen.until > now ? seen : { n: 0, until: now + DAY };
+    if (use.n >= limit) {
+      const hours = Math.ceil((use.until - now) / 3_600_000);
+      return `Llegaste al máximo de ${limit} ${what} por día. Podrás pedir más en ${hours === 1 ? 'una hora' : `${hours} horas`}. Mientras tanto puedes seguir armando circuitos, resolviendo retos y dibujando Verilog.`;
+    }
+    await cache.set(key, { n: use.n + 1, until: use.until }, { ttl: Math.ceil((use.until - now) / 1000) });
+  } catch (e) { console.error('límite diario', e); } // sin caché queda el freno contra ráfagas
 }
 
 /** Partes de un esquema JSON para las respuestas del modelo. */

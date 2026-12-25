@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Edge, ReactFlowInstance } from '@xyflow/react';
-import { layout, refsOf, runTests, sizeOf, wiresOf, type BuildEvent, type Point, type Step, type Test } from './build';
-import type { Values } from './engine';
+import { framesOf, layout, refsOf, runTests, sizeOf, toGates, wiresOf, type BuildEvent, type Point, type Step, type Test } from './build';
+import { isInput, powerOn, type Values } from './engine';
 import type { CircuitNode } from './nodes';
 import { OFFLINE, readEvents } from './stream';
 
@@ -133,14 +133,16 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
     return () => clearTimeout(timer);
   }, [phase, playing, placed, ready, finished, speed]);
 
-  // Autoprueba: mueve los interruptores del tablero caso por caso.
+  // Autoprueba: mueve las entradas del tablero caso por caso. Con reloj, cada caso son dos momentos.
   useEffect(() => {
     if (phase !== 'test') return;
-    if (!s.test) memory.current = {};
-    const inputs = steps.filter(x => x.kind === 'switch').map(x => x.id), bits = s.tests[s.test].in;
-    setNodes(old => old.map(n => (inputs.includes(n.id) ? { ...n, data: { ...n.data, on: bits[inputs.indexOf(n.id)] === '1' } } : n)));
+    if (!s.test) memory.current = powerOn(toGates(steps), wiresOf(steps));
+    const inputs = steps.filter(isInput).map(x => x.id), frames = framesOf(steps, s.tests[s.test].in);
+    const show = (bits: string) => setNodes(old => old.map(n => (inputs.includes(n.id) ? { ...n, data: { ...n.data, on: bits[inputs.indexOf(n.id)] === '1' } } : n)));
+    show(frames[0]);
+    const rise = frames[1] ? setTimeout(() => show(frames[1]), 450 / speed) : undefined;
     const timer = setTimeout(() => patch(s.test + 1 < s.tests.length ? { test: s.test + 1 } : { phase: 'done' }), 900 / speed);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(rise); clearTimeout(timer); };
   }, [phase, s.test, speed]);
 
   useEffect(() => () => request.current?.abort(), []);
