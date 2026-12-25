@@ -17,7 +17,7 @@ Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables 
 
 ## Tecnologías
 
-React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Claude (Opus 5.6 para construir circuitos y Haiku 5.5 para el tutor y las explicaciones de Verilog).
+React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Claude (Sonnet 5.6 para construir circuitos y Haiku 5.5 para el tutor y las explicaciones de Verilog).
 
 ## Cómo funciona
 

@@ -1,7 +1,7 @@
 // Qué modelo usa cada función de IA. Para cambiarlo, edita esta tabla o define la variable
 // de entorno en Vercel (MODEL_BUILD, MODEL_EXPLAIN o MODEL_VERILOG), que tiene prioridad.
 const MODELS = {
-  build: 'claude-haiku-5-5',    // describe un circuito y lo diseña
+  build: 'claude-sonnet-5-6',   // describe un circuito y lo diseña
   explain: 'claude-haiku-5-5',  // tutor: explicación o pista
   verilog: 'claude-haiku-5-5',  // explicación línea por línea
 };
