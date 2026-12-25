@@ -52,6 +52,7 @@ export async function spentToday(request: Request, task: keyof typeof DAILY, wha
       const hours = Math.ceil((use.until - now) / 3_600_000);
       return `Llegaste al máximo de ${limit} ${what} por día. Podrás pedir más en ${hours === 1 ? 'una hora' : `${hours} horas`}. Mientras tanto puedes seguir armando circuitos, resolviendo retos y dibujando Verilog.`;
     }
+    console.log('visitante', JSON.stringify({ task, hoy: use.n + 1, limit })); // sin IP ni texto: para ver en los registros si alguien abusa
     await cache.set(key, { n: use.n + 1, until: use.until }, { ttl: Math.ceil((use.until - now) / 1000) });
   } catch (e) { console.error('límite diario', e); } // sin caché queda el freno contra ráfagas
 }
