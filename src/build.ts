@@ -1,0 +1,181 @@
+// Construcción guiada por la IA: lógica pura que comparten el servidor y el navegador.
+import { evaluate, type Gate, type Values, type Wire } from './engine.js';
+
+export const PART_KINDS = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led'] as const;
+export type PartKind = typeof PART_KINDS[number];
+/** Un paso coloca una pieza y conecta sus entradas `a` y `b` (vacías si no las usa). */
+export interface Step { id: string; kind: PartKind; a: string; b: string; stage: string; why: string }
+/** Bits en el orden en que se declararon los interruptores y los LEDs. */
+export interface Test { in: string; out: string }
+export interface Point { x: number; y: number }
+/** Mensajes que el servidor envía, uno por línea. */
+export type BuildEvent =
+  | { type: 'plan'; title: string; summary: string }
+  | { type: 'step'; step: Step }
+  | { type: 'done'; tests: Test[] }
+  | { type: 'error'; error: string };
+
+export const MAX_PARTS = 40; // el mismo límite que acepta el tutor
+const ID = /^[A-Za-z][A-Za-z0-9]{0,5}$/;
+export const pinsOf = (kind: PartKind) => (kind === 'switch' ? [] : kind === 'not' || kind === 'led' ? ['a'] : ['a', 'b']) as ('a' | 'b')[];
+
+/** Revisa un paso por sí solo. Las referencias se comprueban al final: un latch apunta a piezas que aún no existen. */
+export function validStep(s: Step, earlier: Step[]) {
+  return earlier.length < MAX_PARTS && PART_KINDS.includes(s?.kind) && ID.test(s.id)
+    && !earlier.some(e => e.id === s.id) && pinsOf(s.kind).every(p => ID.test(s[p]));
+}
+
+/** Comprueba el circuito completo: todo conectado, con entradas y salidas. */
+export function validCircuit(steps: Step[]) {
+  const sources = new Set(steps.filter(s => s.kind !== 'led').map(s => s.id));
+  return ['switch', 'led'].every(k => steps.some(s => s.kind === k))
+    && steps.every(s => pinsOf(s.kind).every(p => sources.has(s[p])));
+}
+
+/** Cables cuyos dos extremos ya están colocados. */
+export function wiresOf(steps: Step[]): (Wire & { targetHandle: string })[] {
+  const placed = new Set(steps.map(s => s.id));
+  return steps.flatMap(s => pinsOf(s.kind).filter(p => placed.has(s[p])).map(p => ({ source: s[p], target: s.id, targetHandle: p })));
+}
+
+/** Corre los casos en orden sobre el motor real, conservando la memoria entre uno y otro. */
+export function runTests(steps: Step[], tests: Test[]) {
+  const inputs = steps.filter(s => s.kind === 'switch').map(s => s.id), outputs = steps.filter(s => s.kind === 'led').map(s => s.id);
+  let memory: Values = {};
+  return tests.map(t => {
+    const gates = steps.map((s): Gate => ({ id: s.id, kind: s.kind, on: t.in[inputs.indexOf(s.id)] === '1' }));
+    const { values, stable } = evaluate(gates, wiresOf(steps), memory);
+    memory = values;
+    const got = outputs.map(id => Number(values[id])).join('');
+    return { ...t, got, ok: stable && got === t.out };
+  });
+}
+
+/** Agrupa los bits por nombre para poder leerlos: A0, A1, B0, B1 con 1001 pasa a ser "A=01 B=10". */
+export function readBits(ids: string[], bits: string) {
+  const buses = new Map<string, [number, string][]>();
+  ids.forEach((id, i) => {
+    const [, name, n] = /^([A-Za-z]+)(\d+)$/.exec(id) ?? [, id, '0'];
+    buses.set(name!, [...buses.get(name!) ?? [], [Number(n), bits[i]]]);
+  });
+  return [...buses].map(([name, b]) => {
+    const label = b.length > 1 ? name : ids.find(id => id === name || id.replace(/\d+$/, '') === name);
+    return `${label}=${b.sort((x, y) => y[0] - x[0]).map(x => x[1]).join('')}`;
+  }).join(' ');
+}
+
+/**
+ * Lee el JSON del modelo mientras llega. Devuelve el encabezado y cada paso
+ * en cuanto su objeto se cierra, sin esperar a que termine la respuesta.
+ */
+export function stepReader() {
+  let text = '', at = -1, start = -1, depth = 0, quoted = false, closed = false;
+  return {
+    get text() { return text; },
+    push(chunk: string) {
+      text += chunk;
+      let head: Record<string, string> | undefined;
+      const steps: Step[] = [];
+      if (at < 0) {
+        const m = /,\s*"steps"\s*:\s*\[/.exec(text); // dentro de un texto las comillas irían escapadas
+        if (!m) return { head, steps };
+        head = JSON.parse(text.slice(0, m.index) + '}');
+        at = m.index + m[0].length;
+      }
+      for (; at < text.length && !closed; at++) {
+        const c = text[at];
+        if (quoted) {
+          if (c === '\\') { if (at + 1 === text.length) break; at++; }
+          else if (c === '"') quoted = false;
+        } else if (c === '"') quoted = true;
+        else if (c === '{') { if (!depth++) start = at; }
+        else if (c === '}') { if (!--depth) steps.push(JSON.parse(text.slice(start, at + 1))); }
+        else if (c === ']' && !depth) closed = true;
+      }
+      return { head, steps };
+    },
+  };
+}
+
+// ---------- Distribución en el tablero ----------
+
+export const PART = { w: 86, h: 60 };
+const COLUMN = 180, ROW = 90, LANE = 24;
+const mean = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length;
+
+/** Coloca cada elemento lo más cerca posible de donde quiere estar, sin encimarse ni cambiar el orden. */
+function spread(wanted: number[], gaps: number[]) {
+  const offset = gaps.reduce<number[]>((o, g) => [...o, o[o.length - 1] + g], [0]);
+  const blocks: { sum: number; n: number }[] = [];
+  wanted.forEach((w, i) => {
+    blocks.push({ sum: w - offset[i], n: 1 });
+    while (blocks.length > 1) {
+      const last = blocks[blocks.length - 1], prev = blocks[blocks.length - 2];
+      if (prev.sum / prev.n <= last.sum / last.n) break;
+      blocks.splice(-2, 2, { sum: prev.sum + last.sum, n: prev.n + last.n });
+    }
+  });
+  return blocks.flatMap(b => Array<number>(b.n).fill(b.sum / b.n)).map((v, i) => v + offset[i]);
+}
+
+/**
+ * Ordena el circuito por columnas (de entradas a salidas). Un cable que salta
+ * columnas reserva un carril en cada una, para no pasar por encima de otra pieza.
+ * Devuelve la esquina de cada pieza y, en `lanes`, los carriles de cada cable.
+ */
+export function layout(steps: Step[]) {
+  const rank = new Map<string, number>();
+  const gates = steps.filter(s => s.kind !== 'led');
+  for (const s of gates) rank.set(s.id, s.kind === 'switch' ? 0 : 1 + Math.max(0, ...pinsOf(s.kind).map(p => rank.get(s[p]) ?? 0)));
+  const last = Math.max(0, ...rank.values()) + 1;
+  for (const s of steps) if (s.kind === 'led') rank.set(s.id, last);
+
+  const columns: string[][] = Array.from({ length: last + 1 }, () => []);
+  for (const s of steps) columns[rank.get(s.id)!].push(s.id);
+  const before = new Map<string, string[]>(), after = new Map<string, string[]>();
+  const link = (from: string, to: string) => {
+    if (before.get(to)?.includes(from)) return;
+    before.set(to, [...before.get(to) ?? [], from]);
+    after.set(from, [...after.get(from) ?? [], to]);
+  };
+  const lanes: Record<string, string[]> = {};
+  for (const { source, target, targetHandle } of wiresOf(steps)) {
+    const from = rank.get(source)!, to = rank.get(target)!, path: string[] = [];
+    for (let r = from + 1; r < to; r++) {
+      const lane = `${source}@${r}`; // los cables de una misma señal comparten carril
+      if (!columns[r].includes(lane)) columns[r].push(lane);
+      path.push(lane);
+    }
+    if (from < to) [source, ...path, target].reduce((a, b) => { link(a, b); return b; });
+    lanes[`${source}-${target}-${targetHandle}`] = path;
+  }
+
+  // Orden dentro de cada columna: el promedio de sus vecinos reduce los cruces.
+  // Entradas y salidas conservan el orden en que se declararon.
+  const sweep = (r: number, near: Map<string, string[]>, side: string[]) => {
+    const score = new Map(columns[r].map((id, i) => {
+      const n = near.get(id);
+      return [id, n ? mean(n.map(x => side.indexOf(x))) / Math.max(1, side.length - 1) : i / Math.max(1, columns[r].length - 1)];
+    }));
+    columns[r].sort((a, b) => score.get(a)! - score.get(b)!);
+  };
+  for (let i = 0; i < 6; i++) {
+    for (let r = 1; r < last; r++) sweep(r, before, columns[r - 1]);
+    for (let r = last - 1; r > 0; r--) sweep(r, after, columns[r + 1]);
+  }
+
+  const size = (id: string) => (id.includes('@') ? LANE : ROW);
+  const y = new Map(columns.flatMap(c => c.map((id, i) => [id, (i - (c.length - 1) / 2) * ROW] as const)));
+  for (let i = 0; i < 25; i++) for (const r of i % 2 ? [...columns.keys()].reverse() : columns.keys()) {
+    const column = columns[r];
+    const wanted = column.map(id => {
+      // Los carriles y las salidas siguen a su origen: así los cables largos quedan rectos.
+      const near = r && (id.includes('@') || r === last) ? before.get(id) ?? [] : [...before.get(id) ?? [], ...after.get(id) ?? []];
+      return near.length ? mean(near.map(n => y.get(n)!)) : y.get(id)!;
+    });
+    spread(wanted, column.slice(1).map((id, j) => (size(column[j]) + size(id)) / 2)).forEach((v, j) => y.set(column[j], v));
+  }
+  const at: Record<string, Point> = {};
+  columns.forEach((c, r) => c.forEach(id => { at[id] = { x: r * COLUMN, y: Math.round(y.get(id)! - (id.includes('@') ? 0 : PART.h / 2)) }; }));
+  return { at, lanes };
+}

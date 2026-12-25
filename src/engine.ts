@@ -1,7 +1,7 @@
 // Motor de simulación: lógica pura, sin React.
 export type Kind = 'switch' | 'and' | 'or' | 'not' | 'nand' | 'nor' | 'xor' | 'led' | 'chip';
 export interface Chip { name: string; gates: Gate[]; wires: Wire[]; inputs: string[]; outputs: string[] }
-export interface Gate { id: string; kind: Kind; on?: boolean; chip?: Chip }
+export interface Gate { id: string; kind: Kind; on?: boolean; chip?: Chip; name?: string }
 export interface Wire { source: string; sourceHandle?: string | null; target: string; targetHandle?: string | null }
 export type Values = Record<string, boolean>;
 
@@ -82,4 +82,20 @@ export function truthTable(gates: Gate[], wires: Wire[], inputs: string[], outpu
     }), wires);
     return { in: bits, out: outputs.map(id => values[id]) };
   });
+}
+
+/** Etiquetas de entradas (A, B…) y salidas (Q1, Q2…) en orden. Respeta los nombres propios y no los repite. */
+export function labelParts(parts: Gate[]): Record<string, string> {
+  const ends = parts.filter(p => p.kind === 'switch' || p.kind === 'led');
+  const taken = new Set(ends.map(p => p.name));
+  const count = { switch: 0, led: 0 };
+  return Object.fromEntries(ends.map(p => {
+    let label = p.name;
+    while (!label) {
+      const n = count[p.kind as 'switch' | 'led']++;
+      const next = p.kind === 'led' ? `Q${n + 1}` : n < 26 ? String.fromCharCode(65 + n) : `E${n + 1}`;
+      if (!taken.has(next)) label = next;
+    }
+    return [p.id, label];
+  }));
 }

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, Panel, addEdge, useNodesState, useEdgesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { CHALLENGES, type Challenge } from './challenges';
-import { evaluate, truthTable, type Chip, type Gate, type Kind, type Values } from './engine';
-import { nodeTypes, GateSymbol, NAMES, ValuesContext, type CircuitNode } from './nodes';
+import { evaluate, labelParts, truthTable, type Chip, type Gate, type Kind, type Values } from './engine';
+import { edgeTypes, nodeTypes, GateSymbol, NAMES, ValuesContext, type CircuitNode } from './nodes';
+import { BuildDock, BuildOverlay } from './Builder';
+import { useBuilder } from './useBuilder';
 
 const node = (id: string, type: Kind, x: number, y: number): CircuitNode => ({ id, type, position: { x, y }, data: {} });
 const edge = (source: string, target: string, targetHandle: string): Edge => ({ id: `${source}-${target}-${targetHandle}`, source, target, targetHandle });
@@ -38,18 +40,16 @@ export default function App() {
     nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on, chip: n.data.chip })), edges, previous.current), [nodes, edges]);
   previous.current = values;
 
-  // Interruptores (A, B…) y LEDs (Q1, Q2…) se nombran de arriba hacia abajo.
+  // Interruptores (A, B…) y LEDs (Q1, Q2…) se nombran de arriba hacia abajo, salvo que ya tengan nombre.
   const ordered = (kind: Kind) => nodes.filter(n => n.type === kind).sort((a, b) => a.position.y - b.position.y).map(n => n.id);
   const inputs = ordered('switch'), outputs = ordered('led');
-  const labels = Object.fromEntries([
-    ...inputs.map((id, i) => [id, String.fromCharCode(65 + i)]),
-    ...outputs.map((id, i) => [id, `Q${i + 1}`]),
-  ]);
+  const labels = labelParts([...inputs, ...outputs].map(id => nodes.find(n => n.id === id)!).map(n => ({ id: n.id, kind: n.type!, name: n.data.name })));
   const gates = nodes.map(n => ({ id: n.id, kind: n.type!, on: n.data.on, chip: n.data.chip }));
   const table = inputs.length && inputs.length <= 4 && outputs.length ? truthTable(gates, edges, inputs, outputs) : null;
 
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const start = (c: Challenge | null) => {
+    builder.close();
     setChallenge(c);
     setAnswer('');
     if (!c) return;
@@ -74,6 +74,16 @@ export default function App() {
   const add = (kind: Kind) => setNodes(ns => [...ns, node(crypto.randomUUID(), kind, 100 + Math.random() * 200, 200 + Math.random() * 100)]);
 
   const [flow, setFlow] = useState<ReactFlowInstance<CircuitNode, Edge>>();
+  const builder = useBuilder({ nodes, edges, flow, memory: previous, setNodes, setEdges });
+  const build = (prompt: string) => {
+    const back = { nodes, edges, challenge };
+    setChallenge(null); // la IA no resuelve retos por ti
+    setAnswer('');
+    builder.build(prompt, () => { setNodes(back.nodes); setEdges(back.edges); setChallenge(back.challenge); });
+  };
+  // Al mover una pieza, sus cables dejan los carriles y vuelven a la curva normal.
+  const unroute = (moved: CircuitNode[]) => setEdges(es => es.map(e =>
+    e.type === 'trace' && moved.some(n => n.id === e.source || n.id === e.target) ? { ...e, type: undefined, data: undefined } : e));
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const kind = e.dataTransfer.getData('kind') as Kind;
@@ -89,7 +99,7 @@ export default function App() {
     setAnswer('');
     try {
       const r = await fetch('/api/explain', { method: 'POST', body: JSON.stringify({
-        gates: [...nodes].sort((a, b) => a.position.y - b.position.y).map(n => ({ id: n.id, kind: n.type, chip: n.data.chip })),
+        gates: [...nodes].sort((a, b) => a.position.y - b.position.y).map(n => ({ id: n.id, kind: n.type, chip: n.data.chip, name: n.data.name })),
         wires: edges.map(({ source, sourceHandle, target, targetHandle }) => ({ source, sourceHandle, target, targetHandle })),
         challenge: challenge?.title,
       }) });
@@ -144,11 +154,11 @@ export default function App() {
       <header>
         <h1>Laboratorio lógico</h1>
         <span>{done.length} de {CHALLENGES.length} retos superados</span>
-        <button onClick={() => { setNodes([]); setEdges([]); }}>Vaciar</button>
-        <button onClick={share}>{copied ? 'Enlace copiado' : 'Compartir'}</button>
+        <button disabled={builder.busy} onClick={() => { builder.close(); setNodes([]); setEdges([]); }}>Vaciar</button>
+        <button disabled={builder.busy} onClick={share}>{copied ? 'Enlace copiado' : 'Compartir'}</button>
       </header>
       <div className="layout">
-        <nav aria-label="Componentes">
+        <nav aria-label="Componentes" inert={builder.busy}>
           {parts.map(k => (
             <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
               <GateSymbol kind={k} />{NAMES[k]}
@@ -161,16 +171,21 @@ export default function App() {
             </div>
           ))}
         </nav>
-        <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, animated: !!values[signal(e)], className: values[signal(e)] ? 'live' : '' }))}
-          nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+        <div className="stage">
+        <ReactFlow nodes={nodes} edges={edges.map(e => ({ ...e, animated: !!values[signal(e)] && e.className !== 'fresh', className: `${e.className ?? ''} ${values[signal(e)] ? 'live' : ''}` }))}
+          nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.15}
+          nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
-          deleteKeyCode={['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
+          deleteKeyCode={builder.busy ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
           <Background gap={24} size={3} color="#2f6b55" />
-          <Controls />
+          <Controls orientation="horizontal" />
+          <BuildOverlay builder={builder} nodes={nodes} />
           {solved && <Panel position="top-center" className="win">¡Reto superado!</Panel>}
           {!stable && <Panel position="bottom-center" className="win warn">Este circuito oscila: revisa los bucles.</Panel>}
         </ReactFlow>
-        <aside>
+        <BuildDock builder={builder} onBuild={build} />
+        </div>
+        <aside inert={builder.busy}>
           <h2>Crear chip</h2>
           <input value={chipName} maxLength={16} placeholder="Nombre, ej. Sumador" onChange={e => setChipName(e.target.value)} />
           <button className="card" onClick={saveChip} disabled={!chipName.trim() || !inputs.length || !outputs.length}>Guardar este circuito como chip</button>
@@ -180,7 +195,7 @@ export default function App() {
               : banned ? 'Hay una compuerta no permitida.' : `${passed} de ${table!.length} casos correctos.`}</p>
             {sameShape && <progress value={banned ? 0 : passed} max={table!.length} />}
           </>}
-          <button className="card" onClick={ask} disabled={asking || !nodes.length}>
+          <button className="card" onClick={ask} disabled={asking || !nodes.length || builder.busy}>
             {asking ? 'Pensando…' : challenge ? 'Pedir una pista' : 'Explicar mi circuito'}
           </button>
           {answer && <p className="tutor" role="status">{answer}</p>}

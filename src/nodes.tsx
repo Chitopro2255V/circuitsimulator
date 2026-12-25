@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react';
-import { Handle, Position, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
+import { BaseEdge, Handle, Position, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { PART, type Point } from './build';
 import type { Chip, Kind, Values } from './engine';
 
-export type CircuitNode = Node<{ on?: boolean; chip?: Chip }, Kind>;
+export type CircuitNode = Node<{ on?: boolean; chip?: Chip; name?: string }, Kind>;
 export const ValuesContext = createContext<{ values: Values; labels: Record<string, string> }>({ values: {}, labels: {} });
 export const NAMES: Record<Kind, string> = { switch: 'Interruptor', and: 'AND', or: 'OR', not: 'NOT', nand: 'NAND', nor: 'NOR', xor: 'XOR', led: 'LED', chip: 'Chip' };
 
@@ -52,10 +53,23 @@ function GateNode({ id, type, data }: NodeProps<CircuitNode>) {
       {type === 'switch' ? (
         <button className="lever nodrag" aria-label={`Interruptor ${labels[id]}`} aria-pressed={!!data.on}
           onClick={() => updateNodeData(id, { on: !data.on })}><i />{data.on ? '1' : '0'}</button>
-      ) : type === 'led' ? <div className="bulb" /> : <><GateSymbol kind={type} /><b>{NAMES[type]}</b></>}
+      ) : type === 'led' ? <div className="bulb" /> : <><GateSymbol kind={type} /><b>{NAMES[type]} {data.name}</b></>}
       {type !== 'led' && <Handle type="source" position={Position.Right} />}
     </div>
   );
 }
 
 export const nodeTypes = Object.fromEntries(Object.keys(NAMES).map(k => [k, GateNode]));
+
+/** Cable que sigue los carriles reservados por `layout()`, como una pista de circuito impreso. */
+function TraceEdge({ sourceX, sourceY, targetX, targetY, data, style }: EdgeProps<Edge<{ via?: Point[]; back?: boolean }>>) {
+  let d = `M${sourceX} ${sourceY}`, x = sourceX, y = sourceY;
+  const to = (nx: number, ny: number) => { const m = (x + nx) / 2; d += `C${m} ${y} ${m} ${ny} ${nx} ${ny}`; x = nx; y = ny; };
+  for (const v of data?.via ?? []) { to(v.x, v.y); x += PART.w; d += `H${x}`; }
+  if (data?.back) { // la realimentación rodea las piezas por debajo
+    const low = Math.max(sourceY, targetY) + 62;
+    d += `C${x + 46} ${y} ${x + 46} ${low} ${x} ${low}H${targetX}C${targetX - 46} ${low} ${targetX - 46} ${targetY} ${targetX} ${targetY}`;
+  } else to(targetX, targetY);
+  return <BaseEdge path={d} style={style} />;
+}
+export const edgeTypes = { trace: TraceEdge };

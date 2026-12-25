@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluate, truthTable, type Gate, type Wire } from './engine';
+import { evaluate, labelParts, truthTable, type Gate, type Wire } from './engine';
 
 const w = (source: string, target: string, targetHandle = 'a'): Wire => ({ source, target, targetHandle });
 
@@ -43,4 +43,10 @@ it('evalúa chips dentro de chips', () => {
       [{ source: 's', target: 'c', targetHandle: 'i0' }]);
     expect(values['c:o0']).toBe(on);
   }
+});
+
+it('nombra entradas y salidas sin repetir los nombres propios', () => {
+  const part = (id: string, kind: Gate['kind'], name?: string): Gate => ({ id, kind, name });
+  expect(labelParts([part('1', 'switch'), part('2', 'switch', 'A'), part('3', 'switch'), part('4', 'led'), part('5', 'and')]))
+    .toEqual({ 1: 'B', 2: 'A', 3: 'C', 4: 'Q1' });
 });

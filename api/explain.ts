@@ -1,6 +1,6 @@
 // Función de servidor (Vercel): la clave de API nunca llega al navegador.
 import { CHALLENGES } from '../src/challenges.js';
-import { truthTable, type Gate, type Kind, type Wire } from '../src/engine.js';
+import { labelParts, truthTable, type Gate, type Kind, type Wire } from '../src/engine.js';
 
 const KINDS: Kind[] = ['switch', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'led', 'chip'];
 
@@ -27,10 +27,11 @@ export async function POST(request: Request) {
   const { gates, wires, challenge } = body ?? {};
   if (!gates || !wires || !valid(gates, wires) || !gates.length) return fail('Circuito inválido o demasiado grande.');
 
-  // Los nombres los pone el servidor: nada de texto libre del cliente llega al modelo.
-  const count = { in: 0, out: 0, g: 0 };
-  const name = new Map(gates.map(g => [g.id,
-    g.kind === 'switch' ? String.fromCharCode(65 + count.in++) : g.kind === 'led' ? `Q${++count.out}` : `G${++count.g}`]));
+  // Del cliente solo se aceptan etiquetas cortas como A0 o Cin: nada de texto libre llega al modelo.
+  const named = gates.map(g => ({ ...g, name: /^[A-Za-z][A-Za-z0-9]{0,5}$/.test(g.name ?? '') ? g.name : undefined }));
+  const labels = labelParts(named);
+  let count = 0;
+  const name = new Map(named.map(g => [g.id, labels[g.id] ?? g.name ?? `G${++count}`]));
   const circuit = gates.filter(g => g.kind !== 'switch').map(g => {
     const from = wires.filter(w => w.target === g.id).map(w => (name.get(w.source) ?? '?') + (w.sourceHandle ? ` salida ${Number(w.sourceHandle.slice(1)) + 1}` : ''));
     return `${name.get(g.id)} (${g.kind}) recibe: ${from.join(', ') || 'nada'}`;
