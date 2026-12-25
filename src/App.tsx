@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReactFlow, Background, Controls, Panel, addEdge, useNodesState, useEdgesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { CHALLENGES, type Challenge } from './challenges';
 import { evaluate, isClocked, isInput, labelParts, play, truthTable, type Chip, type Gate, type Kind, type Values } from './engine';
@@ -9,6 +9,9 @@ import { fromVerilog, toVerilog } from './verilog';
 import { VerilogPanel } from './VerilogPanel';
 import { Waves, type Signal } from './WavesPanel';
 import { record, type History } from './waves';
+import type { Incoming } from './AnalogApp';
+
+const Inside = lazy(() => import('./Inside').then(m => ({ default: m.Inside })));
 
 const node = (id: string, type: Kind, x: number, y: number): CircuitNode => ({ id, type, position: { x, y }, data: {} });
 const edge = (source: string, target: string, targetHandle: string): Edge => ({ id: `${source}-${target}-${targetHandle}`, source, target, targetHandle });
@@ -43,7 +46,9 @@ function loadSolved(): string[] {
   try { return JSON.parse(localStorage.getItem('solved') ?? '[]'); } catch { return []; }
 }
 
-export default function App() {
+interface Props { active: boolean; brand: ReactNode; onAnalog: (i: Incoming) => void }
+
+export default function App({ active, brand, onAnalog }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<CircuitNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
   const [copied, setCopied] = useState(false);
@@ -138,7 +143,7 @@ export default function App() {
     const on = !ns.find(n => n.type === 'clock')?.data.on;
     return ns.map(n => (n.type === 'clock' ? { ...n, data: { ...n.data, on } } : n));
   });
-  const beating = running && !!clocks.length && !builder.busy;
+  const beating = active && running && !!clocks.length && !builder.busy;
   useEffect(() => {
     if (!beating) return;
     const timer = setInterval(tick, 500 / hz);
@@ -232,6 +237,14 @@ export default function App() {
 
   const parts = (Object.keys(NAMES) as Kind[]).filter(k => k !== 'chip').filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k));
 
+  // Una NOT o una NAND se abre con los valores que tiene en el tablero.
+  const [inside, setInside] = useState<{ kind: 'not' | 'nand'; name: string; on: boolean[] }>();
+  const look = (id: string) => {
+    const g = gates.find(x => x.id === id)!, kind = g.kind as 'not' | 'nand';
+    const on = (kind === 'not' ? ['a'] : ['a', 'b']).map(h => { const w = edges.find(e => e.target === id && e.targetHandle === h); return !!w && !!values[signal(w)]; });
+    setInside({ kind, name: `${NAMES[kind]} ${written?.nets[id] ?? g.name ?? ''}`.trim(), on });
+  };
+
   const isEnd = (k: Kind) => isInput({ kind: k }) || k === 'led';
   const tile = (k: Kind) => (
     <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
@@ -240,10 +253,9 @@ export default function App() {
   );
 
   return (
-    <ValuesContext.Provider value={{ values, labels, nets: written?.nets ?? {} }}>
+    <ValuesContext.Provider value={{ values, labels, nets: written?.nets ?? {}, onInside: builder.busy ? undefined : look }}>
       <header>
-        <svg className="logo" viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="8" /><path d="M4 12H10M4 20H10M23 16H28M10 8H15A8 8 0 0 1 15 24H10Z" /></svg>
-        <h1>Laboratorio lógico</h1>
+        {brand}
         <div className="score"><span>{done.length} de {CHALLENGES.length} retos</span><progress aria-label="Retos superados" value={done.length} max={CHALLENGES.length} /></div>
         <button className="verb" aria-pressed={showWaves} onClick={() => setShowWaves(!showWaves)}>Ondas</button>
         <button className="verb" aria-pressed={showCode} onClick={() => setShowCode(!showCode)}>Verilog</button>
@@ -272,7 +284,7 @@ export default function App() {
           nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.15}
           nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeMouseEnter={(_, n) => setHot([n.id])} onNodeMouseLeave={() => setHot([])} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
-          deleteKeyCode={builder.busy ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
+          deleteKeyCode={builder.busy || !active || inside ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
           <Background gap={24} size={2} color="var(--line)" />
           <Controls orientation="horizontal" />
           <BuildOverlay builder={builder} nodes={nodes} />
@@ -330,6 +342,11 @@ export default function App() {
           </section>
         </aside>}
       </div>
+      {inside && <Suspense><Inside kind={inside.kind} name={inside.name} start={inside.on} onClose={() => setInside(undefined)} onOpen={async on => {
+        const { cmos } = await import('./analogBoards');
+        setInside(undefined);
+        onAnalog({ board: cmos(inside.kind, on), title: `Una ${NAMES[inside.kind]} por dentro`, about: 'Es la misma compuerta, armada con transistores. Toca los interruptores para cambiar sus entradas y mira los voltajes.' });
+      }} /></Suspense>}
     </ValuesContext.Provider>
   );
 }

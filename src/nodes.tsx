@@ -1,10 +1,11 @@
 import { createContext, useContext } from 'react';
-import { BaseEdge, Handle, Position, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { BaseEdge, Handle, NodeToolbar, Position, useReactFlow, useViewportStore, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import { chipSize, PART, type Point } from './build';
 import { isInput, labelParts, type Chip, type Kind, type Values } from './engine';
 
 export type CircuitNode = Node<{ on?: boolean; chip?: Chip; name?: string }, Kind>;
-export const ValuesContext = createContext<{ values: Values; labels: Record<string, string>; nets: Record<string, string> }>({ values: {}, labels: {}, nets: {} });
+/** `onInside` abre los transistores de una NOT o una NAND. */
+export const ValuesContext = createContext<{ values: Values; labels: Record<string, string>; nets: Record<string, string>; onInside?: (id: string) => void }>({ values: {}, labels: {}, nets: {} });
 export const NAMES: Record<Kind, string> = { switch: 'Interruptor', and: 'AND', or: 'OR', not: 'NOT', nand: 'NAND', nor: 'NOR', xor: 'XOR', led: 'LED', clock: 'Reloj', dff: 'Flip-flop D', chip: 'Chip' };
 
 const AND = 'M10 5H35A20 20 0 0 1 35 45H10Z', OR = 'M9 5Q37 5 57 25Q37 45 9 45Q21 25 9 5Z';
@@ -34,8 +35,9 @@ export function GateSymbol({ kind }: { kind: Kind }) {
 /** Nombres de los pines de un chip, según las etiquetas de su circuito interno. */
 export const pinLabels = (c: Chip) => labelParts([...c.inputs, ...c.outputs].flatMap(id => c.gates.find(g => g.id === id) ?? []));
 
-function GateNode({ id, type, data }: NodeProps<CircuitNode>) {
-  const { values, labels, nets } = useContext(ValuesContext);
+function GateNode({ id, type, data, selected }: NodeProps<CircuitNode>) {
+  const { values, labels, nets, onInside } = useContext(ValuesContext);
+  const close = useViewportStore(s => s.transform[2] > 1.75); // al acercarse, las compuertas ofrecen verse por dentro
   const live = values[id];
   const { updateNodeData } = useReactFlow();
   const inputs = isInput({ kind: type }) ? [] : type === 'not' || type === 'led' ? ['a'] : ['a', 'b'];
@@ -57,6 +59,7 @@ function GateNode({ id, type, data }: NodeProps<CircuitNode>) {
       {inputs.map((h, i) => (
         <Handle key={h} id={h} type="target" position={Position.Left} style={{ top: `${((i + 1) * 100) / (inputs.length + 1)}%` }} />
       ))}
+      {onInside && (type === 'not' || type === 'nand') && <NodeToolbar isVisible={selected || close} offset={14}><button className="peek" onClick={() => onInside(id)}>Ver por dentro</button></NodeToolbar>}
       {labels[id] && <small>{labels[id]}</small>}
       {type === 'switch' ? (
         <button className="lever nodrag" aria-label={`Interruptor ${labels[id]}`} aria-pressed={!!data.on}

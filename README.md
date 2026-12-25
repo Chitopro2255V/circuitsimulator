@@ -1,6 +1,6 @@
 # Laboratorio lógico · Logic Lab
 
-**Describe a digital circuit in plain words, watch AI build it gate by gate, then simulate it and read it as Verilog.**
+**Describe a digital circuit in plain words, watch AI build it gate by gate, then simulate it, read it as Verilog, and open a gate to see its transistors.**
 
 [![Live demo](https://img.shields.io/badge/live%20demo-open-8098ff)](https://circuitsimulator-gamma.vercel.app/)
 ![TypeScript](https://img.shields.io/badge/TypeScript-19213a?logo=typescript)
@@ -23,12 +23,18 @@ The interface is in Spanish: it is made for people learning digital logic in tha
 - **Circuit to Verilog, live.** The code updates with every change on the board. Point at a line to highlight its gate, or ask for a line-by-line explanation.
 - **Verilog to circuit.** Paste a module and watch it being drawn, including buses, submodules, `+` and `always @(posedge clk)`.
 - **Clocked logic.** Clock, D flip-flop and 4-bit register, with a timing diagram you can run, pause or advance one clock edge at a time.
-- **Learn by doing.** 11 auto-graded challenges, from a NOT made of one NAND to a full adder, plus an AI tutor that gives hints instead of solutions.
+- **Look inside a gate.** Select a NOT or NAND and open it: see which transistors conduct and the voltage at each point, solved by the analog engine.
+- **Analog mode.** Sources, resistors, capacitors, LEDs, switches, meters and MOSFETs, with moving current, live voltage and current plots, and a warning when a part would burn.
+- **Learn by doing.** 14 auto-graded challenges, from a NOT made of one NAND to picking the right resistor for an LED, plus an AI tutor that gives hints instead of solutions.
 - **The essentials.** Live truth table, reusable chips you can nest, and circuits you can share with a link.
 
 | Timing diagram of a 2-bit counter | The same counter as Verilog |
 |---|---|
 | ![Clock, Q0 and Q1 drawn as waveforms under the circuit](docs/timing-diagram.webp) | ![Generated Verilog with one flip-flop highlighted in both the code and the board](docs/verilog.webp) |
+
+| Analog mode: charging a capacitor | A NAND gate, seen from inside |
+|---|---|
+| ![An RC circuit with moving current, and its voltage and current plotted over time](docs/analog.webp) | ![The four transistors of a NAND gate, showing which ones conduct](docs/inside-nand.webp) |
 
 ## How it works
 
@@ -43,6 +49,7 @@ flowchart LR
 ```
 
 - **Simulation engine** ([`src/engine.ts`](src/engine.ts)). Pure TypeScript with no UI code. It propagates signals until they settle and reports circuits that oscillate. On a rising edge, all flip-flops sample their inputs together, so counters and shift registers behave as they do in hardware.
+- **Analog engine** ([`src/analog.ts`](src/analog.ts)). Modified nodal analysis with Newton's method for LEDs and MOSFETs, and implicit Euler steps for capacitors. MOSFETs use a level 1 (square-law) model.
 - **AI builder** ([`api/build.ts`](api/build.ts), [`src/build.ts`](src/build.ts)). The model only chooses parts and connections, in a fixed JSON schema. The server validates each step and streams it as it arrives. Placement and wire routing are computed by the app.
 - **Verilog** ([`src/verilog.ts`](src/verilog.ts)). A hand-written generator, parser and elaborator. No AI is involved, so the same circuit always gives the same code.
 
@@ -52,7 +59,11 @@ flowchart LR
 2. The simulator runs the test cases and shows every pass or failure. Combinational circuits are checked input by input; clocked ones, by their sequence of states.
 3. The AI proposes those test cases, so they catch mistakes but do not prove a design correct.
 
-The simulator and the Verilog tools were also compared with [Icarus Verilog](https://github.com/steveicarus/iverilog) during development: 150 random clocked circuits and 9 hand-written programs gave the same outputs. Those comparison scripts are not part of this repository.
+The simulator and the Verilog tools were also compared with [Icarus Verilog](https://github.com/steveicarus/iverilog) during development: 150 random clocked circuits and 9 hand-written programs gave the same outputs.
+
+The analog engine is tested against exact solutions (voltage divider, RC charge and discharge, LED current, CMOS truth tables). It was also compared with [ngspice](https://ngspice.sourceforge.io/) on 310 random circuits, 90 of them over time: 309 agreed within 1 mV and the other differed by 2 mV.
+
+The Icarus and ngspice comparison scripts are not part of this repository.
 
 ### Models and cost control
 
@@ -93,6 +104,8 @@ LIMIT_EXPLAIN=40
 
 - An AI-built circuit or a Verilog module can have up to 40 parts.
 - The Verilog reader does not accept `case`, asynchronous reset, subtraction or comparisons. It names the line and the reason.
+- The AI builder makes digital circuits only.
+- Analog mode has no inductors, AC sources or bipolar transistors yet. Switching is instant because transistors have no capacitance.
 - All clocks on a board run together at the same frequency.
 
 ## Ideas for what comes next
@@ -100,7 +113,7 @@ LIMIT_EXPLAIN=40
 - State machines with `case` in Verilog.
 - Running circuits on an ESP32 with real buttons and LEDs.
 - Exporting a design to [Tiny Tapeout](https://tinytapeout.com/), to have it made as a real chip.
-- An analog mode with resistors, capacitors and sources.
+- Building analog circuits with AI, plus inductors and AC sources.
 
 ## Author
 

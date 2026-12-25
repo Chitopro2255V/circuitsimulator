@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables y un tutor con IA.
+Simulador de circuitos digitales y analógicos en el navegador, con retos, chips reutilizables y un tutor con IA.
 
 **[Probar la demo](https://circuitsimulator-gamma.vercel.app/)**
 
@@ -16,9 +16,15 @@ Simulador de circuitos lógicos en el navegador, con retos, chips reutilizables 
 - Agregar un **reloj**, flip-flops D y un registro de 4 bits, y ver en un **diagrama de tiempo** cómo cambia cada señal, corriendo solo o un flanco a la vez.
 - Ver la señal fluir por los cables y la tabla de verdad en vivo (hasta 4 entradas).
 - Guardar un circuito como **chip** y usarlo dentro de otros, por ejemplo para construir un sumador de 4 bits.
-- Resolver **11 retos** con verificación automática, desde un NOT con una NAND hasta un sumador completo, con dos sobre flip-flops.
+- Abrir una compuerta NOT o NAND con **«Ver por dentro»** y ver qué transistores conducen y el voltaje en cada punto.
+- Cambiar al **modo analógico**: fuentes, resistencias, capacitores, LEDs, interruptores, medidores y MOSFET, con la corriente en movimiento, gráficas de voltaje y corriente, y avisos cuando una pieza se quemaría.
+- Resolver **14 retos** con verificación automática: 11 digitales, desde un NOT con una NAND hasta un sumador completo, y 3 analógicos, como elegir la resistencia de un LED.
 - Pedir una pista o una explicación al tutor con IA.
 - Compartir un circuito con un enlace.
+
+| Carga de un capacitor | Una NAND por dentro |
+|---|---|
+| ![Circuito RC con su voltaje y su corriente en el tiempo](docs/analog.webp) | ![Los cuatro transistores de una NAND](docs/inside-nand.webp) |
 
 ## Tecnologías
 
@@ -31,6 +37,13 @@ React, TypeScript, Vite, React Flow, Vitest, funciones de Vercel y la API de Cla
 **Reloj y flip-flops.** Un flip-flop D guarda su entrada cuando el reloj sube. El motor primero deja que la lógica se asiente; luego todos los flip-flops que vieron la subida leen su entrada a la vez, como en un circuito real. Por eso funcionan los contadores y los registros de desplazamiento.
 
 **Diagrama de tiempo** (`src/waves.ts` y `src/WavesPanel.tsx`). Cada casilla es medio ciclo del reloj. Sin reloj, cada cambio de un interruptor avanza una casilla, así que también sirve para estudiar un latch.
+
+**Modo analógico** (`src/analog.ts`). El motor usa análisis nodal modificado: plantea una ecuación por cada nodo y las resuelve todas juntas.
+
+- Los LEDs y los MOSFET no son lineales, así que se aproximan por rectas y se repite el cálculo hasta que nada cambia (método de Newton). Los MOSFET usan el modelo de nivel 1, con un umbral de 1 V.
+- Los capacitores avanzan en pasos de tiempo cortos (Euler implícito). La simulación descansa cuando ya nada cambia.
+- Las pruebas lo comparan con soluciones exactas: divisor de voltaje, carga y descarga RC, corriente de un LED y tablas de verdad CMOS. Durante el desarrollo se comparó también con ngspice en 310 circuitos al azar: 309 coincidieron con menos de 1 mV de diferencia y el otro difirió en 2 mV.
+- `src/useAnalog.ts` lo hace correr con el reloj real, `src/Scope.tsx` dibuja las gráficas y `src/Inside.tsx`, las compuertas por dentro. El tutor recibe los números ya calculados: explica, no calcula.
 
 **Chips.** Cada chip guarda su propio circuito. Antes de simular, `flatten()` reemplaza los chips por sus compuertas internas de forma recursiva, así el motor no necesita un caso especial para chips anidados.
 
@@ -82,6 +95,7 @@ Para usar las funciones de IA, crea un archivo `.env.local` con `ANTHROPIC_API_K
 
 - Los chips y el avance de los retos se guardan solo en el navegador.
 - Los límites por visitante frenan el abuso casual, pero no son exactos: Vercel puede vaciar su caché y quien cambie de red empieza de cero. El tope real es el límite de gasto en la consola de Claude.
+- El modo analógico todavía no tiene bobinas, corriente alterna ni transistores bipolares, y «Construir con IA» solo arma circuitos digitales. Los transistores cambian al instante porque el modelo no incluye su capacitancia.
 - Todos los relojes de un tablero laten juntos y a la misma frecuencia.
 - Las pruebas de un circuito construido con IA las propone la misma IA: ayudan a detectar errores, no garantizan que el diseño sea correcto.
 - Ideas siguientes: máquinas de estados con `case` y correr los circuitos en un ESP32 con botones y LEDs reales.
