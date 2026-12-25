@@ -37,6 +37,8 @@ export function dailyLimit(task: keyof typeof DAILY) {
 }
 
 const DAY = 24 * 60 * 60_000;
+interface Use { n: number; until: number }
+const counted = new Map<string, Use>(); // lo contado en esta instancia: sin esto, varias peticiones a la vez leerían el mismo número
 /**
  * Cuenta un uso y devuelve un aviso si el visitante ya gastó los de hoy.
  * El conteo está en la caché de Vercel, que comparten todas las instancias y sobrevive a cada publicación.
@@ -44,17 +46,20 @@ const DAY = 24 * 60 * 60_000;
  */
 export async function spentToday(request: Request, task: keyof typeof DAILY, what: string) {
   const limit = dailyLimit(task), now = Date.now();
-  try {
-    const cache = getCache({ namespace: 'uso' }), key = `${task}:${visitor(request)}`;
-    const seen = await cache.get(key) as { n: number; until: number } | null | undefined;
-    const use = seen && seen.until > now ? seen : { n: 0, until: now + DAY };
-    if (use.n >= limit) {
-      const hours = Math.ceil((use.until - now) / 3_600_000);
-      return `Llegaste al máximo de ${limit} ${what} por día. Podrás pedir más en ${hours === 1 ? 'una hora' : `${hours} horas`}. Mientras tanto puedes seguir armando circuitos, resolviendo retos y dibujando Verilog.`;
-    }
-    console.log('visitante', JSON.stringify({ task, hoy: use.n + 1, limit })); // sin IP ni texto: para ver en los registros si alguien abusa
-    await cache.set(key, { n: use.n + 1, until: use.until }, { ttl: Math.ceil((use.until - now) / 1000) });
-  } catch (e) { console.error('límite diario', e); } // sin caché queda el freno contra ráfagas
+  const key = `${task}:${visitor(request)}`, broken = (e: unknown) => { console.error('límite diario', e); }; // sin caché queda el conteo de esta instancia
+  const cache = getCache({ namespace: 'uso' });
+  const shared = await cache.get(key).catch(broken) as Use | null | undefined;
+  for (const [k, u] of counted) if (u.until <= now) counted.delete(k);
+  // Desde aquí hasta guardar en `counted` no hay esperas: dos peticiones no pueden tomar el mismo número.
+  const use = [shared, counted.get(key)].reduce<Use>((a, b) => (b && b.until > now && b.n > a.n ? b : a), { n: 0, until: now + DAY });
+  if (use.n >= limit) {
+    const hours = Math.ceil((use.until - now) / 3_600_000);
+    return `Llegaste al máximo de ${limit} ${what} por día. Podrás pedir más en ${hours === 1 ? 'una hora' : `${hours} horas`}. Mientras tanto puedes seguir armando circuitos, resolviendo retos y dibujando Verilog.`;
+  }
+  const next = { n: use.n + 1, until: use.until };
+  counted.set(key, next);
+  console.log('visitante', JSON.stringify({ task, hoy: next.n, limit })); // sin IP ni texto: para ver en los registros si alguien abusa
+  await cache.set(key, next, { ttl: Math.ceil((next.until - now) / 1000) }).catch(broken);
 }
 
 /** Partes de un esquema JSON para las respuestas del modelo. */

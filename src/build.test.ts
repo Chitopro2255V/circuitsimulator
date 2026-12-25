@@ -167,6 +167,10 @@ describe('POST /api/build', () => {
     expect(JSON.stringify([...store])).not.toMatch(/secreto/);
     expect(Math.max(...ttl)).toBeLessThanOrEqual(86400);
 
+    vi.resetModules(); // varias a la vez: cada una cuenta
+    const burst = await Promise.all([1, 2, 3, 4].map(() => from('3.3.3.3')));
+    expect(burst.map(r => r[0]).sort()).toEqual([200, 200, 429, 429]);
+
     vi.setSystemTime(Date.now() + 25 * 3600_000); // al día siguiente vuelve a empezar
     vi.resetModules();
     expect((await from('1.1.1.1'))[0]).toBe(200);
