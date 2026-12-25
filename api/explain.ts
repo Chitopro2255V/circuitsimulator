@@ -1,6 +1,7 @@
 // Función de servidor (Vercel): la clave de API nunca llega al navegador.
 import { CHALLENGES } from '../src/challenges.js';
 import { labelParts, truthTable, type Gate, type Wire } from '../src/engine.js';
+import { modelFor, quick } from './_models.js';
 import { fail, NO_KEY, validBoard } from './_shared.js';
 
 const bits = (b: boolean[]) => b.map(Number).join('');
@@ -39,13 +40,14 @@ export async function POST(request: Request) {
     + `\nTabla esperada: ${truthTable(inputs.slice(0, goal.inputs).map(id => ({ id, kind: 'switch' as const })), [], inputs.slice(0, goal.inputs), [])
       .map(r => `${bits(r.in)}>${bits(goal.solve(r.in))}`).join(' ')}`;
 
+  const model = modelFor('explain');
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({
-      model: 'claude-haiku-5-5',
-      max_tokens: 400,
-      thinking: { type: 'disabled' },
+      model,
+      max_tokens: 2000,
+      ...quick(model),
       system: 'Eres un tutor de lógica digital. Responde en español, en texto plano y en máximo 4 frases. '
         + (goal ? 'Da una sola pista que acerque al estudiante; no des la solución completa.' : 'Explica qué hace el circuito.'),
       messages: [{ role: 'user', content: prompt }],

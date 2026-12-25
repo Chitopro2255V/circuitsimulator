@@ -5,6 +5,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { stepReader } from '../src/build.js';
 import type { Gate, Wire } from '../src/engine.js';
 import { toVerilog, type NoteEvent } from '../src/verilog.js';
+import { modelFor, quick } from './_models.js';
 import { fail, limiter, NO_KEY, object, relay, text, validBoard } from './_shared.js';
 
 const MAX_LINES = 120;
@@ -37,10 +38,11 @@ export async function POST(request: Request) {
   if (code.length > MAX_LINES) return fail(`El código pasa de ${MAX_LINES} líneas. Prueba con un circuito más pequeño.`);
   if (tooMany(request)) return fail('Has pedido varias explicaciones seguidas. Espera unos minutos y vuelve a intentarlo.', 429);
 
+  const model = modelFor('verilog');
   const stream = new Anthropic({ apiKey }).beta.messages.stream({
-    model: 'claude-haiku-5-5',
+    model,
     max_tokens: 12000,
-    thinking: { type: 'disabled' },
+    ...quick(model),
     output_config: { format: { type: 'json_schema', schema: SCHEMA } },
     system: SYSTEM,
     messages: [{ role: 'user', content: code.flatMap((line, i) => (line ? `${i + 1}: ${line}` : [])).join('\n') }],

@@ -2,9 +2,9 @@
 // Convierte una descripción en un circuito y envía cada paso en cuanto el modelo lo escribe.
 import Anthropic from '@anthropic-ai/sdk';
 import { MAX_PARTS, PART_KINDS, stepReader, validCircuit, validStep, type BuildEvent, type Step, type Test } from '../src/build.js';
+import { modelFor } from './_models.js';
 import { fail, limiter, NO_KEY, object, relay, text } from './_shared.js';
 
-const MODEL = 'claude-opus-5-6';
 const MAX_TEXT = 300;
 
 const SCHEMA = object({
@@ -53,12 +53,12 @@ export async function POST(request: Request) {
   if (prompt.length > MAX_TEXT) return fail(`Usa como máximo ${MAX_TEXT} caracteres.`);
   if (tooMany(request)) return fail('Has construido varios circuitos seguidos. Espera unos minutos y vuelve a intentarlo.', 429);
 
+  const model = modelFor('build');
   const stream = new Anthropic({ apiKey }).beta.messages.stream({
-    model: MODEL,
+    model,
     max_tokens: 32000,
-    // Si un filtro de seguridad rechaza la petición por error, la API la reintenta con otro modelo.
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
+    // Si un filtro de seguridad rechaza la petición por error, la API la reintenta con otro modelo. Haiku no lo admite.
+    ...(!model.includes('haiku') && { betas: ['server-side-fallback-2026-07-01' as const], fallbacks: 'default' as const }),
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
     system: SYSTEM,
     messages: [{ role: 'user', content: prompt.trim() }],
