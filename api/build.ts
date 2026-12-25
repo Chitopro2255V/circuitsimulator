@@ -33,7 +33,7 @@ Reglas:
 - Usa como máximo ${MAX_PARTS} piezas en total, contando interruptores y LEDs, y prefiere el diseño más pequeño que siga siendo claro. Si el circuito no cabe o la petición no describe un circuito digital, explícalo en "problem" y deja vacíos title, summary, steps y tests.
 - Coloca primero todos los interruptores, en el orden vertical en que conviene dibujarlos. En un sumador, intercala los bits: A0, B0, A1, B1.
 - Después coloca las compuertas siguiendo la señal, etapa por etapa, y al final los LEDs. Una pieza solo puede apuntar a otra posterior cuando el circuito necesita realimentación, como en un latch.
-- Los id de interruptores y LEDs son las etiquetas que verá el estudiante: A, B, A0, Cin, S0, Q. El índice 0 es el bit menos significativo.
+- Los id de interruptores y LEDs son las etiquetas que verá el estudiante: A, B, A0, Cin, S0, Q. El índice 0 es el bit menos significativo. Ningún id se repite: si el LED se llama Y, la compuerta que lo alimenta necesita otro nombre.
 - En "why", habla del papel de la pieza en este circuito y no de la definición general de la compuerta. Usa los id para referirte a otras piezas. Escribe en español claro y en texto plano.
 - En "tests", da entre 4 y 8 casos que comprueben que el circuito cumple lo pedido, incluidos los extremos. Calcula cada salida a partir de lo que pidió el usuario, no de tus compuertas. Se ejecutan en orden y un circuito con memoria conserva su estado entre uno y otro, así que el primero debe dejarlo en un estado conocido.`;
 
