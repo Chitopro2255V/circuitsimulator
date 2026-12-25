@@ -36,7 +36,8 @@ type Source = ReturnType<Anthropic['beta']['messages']['stream']>;
 
 async function* textOf(source: Source) {
   for await (const event of source) if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text;
-  const { stop_reason } = await source.finalMessage();
+  const { stop_reason, model, usage } = await source.finalMessage();
+  console.log('uso', JSON.stringify({ model, entrada: usage.input_tokens, salida: usage.output_tokens })); // para seguir el costo en los registros de Vercel
   if (stop_reason === 'refusal') throw new Shown('La IA no puede ayudar con esa petición.');
   if (stop_reason !== 'end_turn') throw new Error(`Respuesta incompleta: ${stop_reason}`);
 }
