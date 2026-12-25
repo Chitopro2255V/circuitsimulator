@@ -149,21 +149,29 @@ export default function App() {
 
   const parts = (Object.keys(NAMES) as Kind[]).filter(k => k !== 'chip').filter(k => !challenge || ['switch', 'led', ...challenge.allowed].includes(k));
 
+  const isEnd = (k: Kind) => k === 'switch' || k === 'led';
+  const tile = (k: Kind) => (
+    <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
+      <GateSymbol kind={k} />{NAMES[k]}
+    </button>
+  );
+
   return (
     <ValuesContext.Provider value={{ values, labels }}>
       <header>
+        <svg className="logo" viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="8" /><path d="M4 12H10M4 20H10M23 16H28M10 8H15A8 8 0 0 1 15 24H10Z" /></svg>
         <h1>Laboratorio lógico</h1>
-        <span>{done.length} de {CHALLENGES.length} retos superados</span>
+        <div className="score"><span>{done.length} de {CHALLENGES.length} retos</span><progress aria-label="Retos superados" value={done.length} max={CHALLENGES.length} /></div>
         <button disabled={builder.busy} onClick={() => { builder.close(); setNodes([]); setEdges([]); }}>Vaciar</button>
         <button disabled={builder.busy} onClick={share}>{copied ? 'Enlace copiado' : 'Compartir'}</button>
       </header>
       <div className="layout">
         <nav aria-label="Componentes" inert={builder.busy}>
-          {parts.map(k => (
-            <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
-              <GateSymbol kind={k} />{NAMES[k]}
-            </button>
-          ))}
+          <h2>Señales</h2>
+          {parts.filter(isEnd).map(tile)}
+          <h2>Compuertas</h2>
+          {parts.filter(k => !isEnd(k)).map(tile)}
+          {!!usable.length && <h2>Mis chips</h2>}
           {usable.map(c => (
             <div key={c.name} className="mine">
               <button onClick={() => addChip(c)}><GateSymbol kind="chip" />{c.name}</button>
@@ -177,7 +185,7 @@ export default function App() {
           nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
           deleteKeyCode={builder.busy ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
-          <Background gap={24} size={3} color="#2f6b55" />
+          <Background gap={24} size={2} color="var(--line)" />
           <Controls orientation="horizontal" />
           <BuildOverlay builder={builder} nodes={nodes} />
           {solved && <Panel position="top-center" className="win">¡Reto superado!</Panel>}
@@ -186,37 +194,44 @@ export default function App() {
         <BuildDock builder={builder} onBuild={build} />
         </div>
         <aside inert={builder.busy}>
-          <h2>Crear chip</h2>
-          <input value={chipName} maxLength={16} placeholder="Nombre, ej. Sumador" onChange={e => setChipName(e.target.value)} />
-          <button className="card" onClick={saveChip} disabled={!chipName.trim() || !inputs.length || !outputs.length}>Guardar este circuito como chip</button>
-          {challenge && <>
+          {challenge && <section className="goal">
+            <h2>{challenge.title}</h2>
             <p>{challenge.goal}</p>
-            <p>{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
+            <p className="note">{!sameShape ? `Necesitas ${challenge.inputs} interruptores y ${challenge.outputs} LED.`
               : banned ? 'Hay una compuerta no permitida.' : `${passed} de ${table!.length} casos correctos.`}</p>
-            {sameShape && <progress value={banned ? 0 : passed} max={table!.length} />}
-          </>}
-          <button className="card" onClick={ask} disabled={asking || !nodes.length || builder.busy}>
-            {asking ? 'Pensando…' : challenge ? 'Pedir una pista' : 'Explicar mi circuito'}
-          </button>
-          {answer && <p className="tutor" role="status">{answer}</p>}
-          <h2>Retos</h2>
-          <button className={`card ${challenge ? '' : 'sel'}`} onClick={() => start(null)}>Modo libre</button>
-          {CHALLENGES.map(c => (
-            <button key={c.title} className={`card ${challenge === c ? 'sel' : ''}`} onClick={() => start(c)}>
-              {c.title}{done.includes(c.title) && <em>Superado</em>}
+            {sameShape && <progress aria-label="Casos correctos" value={banned ? 0 : passed} max={table!.length} />}
+          </section>}
+          <section>
+            <h2>Tabla de verdad</h2>
+            {table ? (
+              <table>
+                <thead><tr>{[...inputs, ...outputs].map(id => <th key={id}>{labels[id]}</th>)}</tr></thead>
+                <tbody>{table.map((r, i) => (
+                  <tr key={i} className={r.in.every((v, j) => v === !!values[inputs[j]]) ? 'now' : ''}>
+                    {[...r.in, ...r.out].map((v, j) => <td key={j} className={`${v ? 'one' : ''} ${j === r.in.length ? 'out' : ''}`}>{v ? 1 : 0}</td>)}
+                  </tr>
+                ))}</tbody>
+              </table>
+            ) : <p className="note">{inputs.length > 4 ? 'La tabla se muestra con un máximo de 4 interruptores.' : 'Agrega de 1 a 4 interruptores y al menos un LED.'}</p>}
+            <button className="wide" onClick={ask} disabled={asking || !nodes.length || builder.busy}>
+              {asking ? 'Pensando…' : challenge ? 'Pedir una pista' : 'Explicar mi circuito'}
             </button>
-          ))}
-        <h2>Tabla de verdad</h2>
-        {table ? (
-          <table>
-            <thead><tr>{[...inputs, ...outputs].map(id => <th key={id}>{labels[id]}</th>)}</tr></thead>
-            <tbody>{table.map((r, i) => (
-              <tr key={i} className={r.in.every((v, j) => v === !!values[inputs[j]]) ? 'now' : ''}>
-                {[...r.in, ...r.out].map((v, j) => <td key={j}>{v ? 1 : 0}</td>)}
-              </tr>
-            ))}</tbody>
-          </table>
-        ) : <p>Agrega de 1 a 4 interruptores y al menos un LED.</p>}
+            {answer && <p className="tutor" role="status">{answer}</p>}
+          </section>
+          <section>
+            <h2>Retos</h2>
+            <button className={`card ${challenge ? '' : 'sel'}`} onClick={() => start(null)}>Modo libre</button>
+            {CHALLENGES.map(c => (
+              <button key={c.title} className={`card ${challenge === c ? 'sel' : ''}`} onClick={() => start(c)}>
+                {c.title}{done.includes(c.title) && <svg className="check" viewBox="0 0 16 16" role="img" aria-label="Superado"><path d="M3 8.5L6.5 12L13 4.5" /></svg>}
+              </button>
+            ))}
+          </section>
+          <section>
+            <h2>Crear chip</h2>
+            <input value={chipName} maxLength={16} aria-label="Nombre del chip" placeholder="Nombre, ej. Sumador" onChange={e => setChipName(e.target.value)} />
+            <button className="wide" onClick={saveChip} disabled={!chipName.trim() || !inputs.length || !outputs.length}>Guardar este circuito como chip</button>
+          </section>
       </aside>
       </div>
     </ValuesContext.Provider>

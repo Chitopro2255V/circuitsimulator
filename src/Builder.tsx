@@ -120,8 +120,8 @@ export function BuildDock({ builder: b, onBuild }: { builder: Builder; onBuild: 
       {(b.phase === 'test' || b.phase === 'done') && !!b.results.length && (
         <div className="proof">
           {b.phase === 'done' && <strong className={good === b.results.length ? 'ok' : 'bad'}>{good} de {b.results.length} pruebas correctas</strong>}
-          <ul>{b.results.map((r, i) => (b.phase === 'done' || i <= b.test) && (
-            <li key={i} className={r.ok ? 'ok' : 'bad'} >{readBits(ids('switch'), r.in)}<i>→</i>{readBits(ids('led'), r.got)}{!r.ok && <em>se esperaba {readBits(ids('led'), r.out)}</em>}</li>
+          <ul>{b.results.map((r, i) => (
+            <li key={i} className={b.phase === 'test' && i > b.test ? 'wait' : r.ok ? 'ok' : 'bad'} >{readBits(ids('switch'), r.in)}<i>→</i>{readBits(ids('led'), r.got)}{!r.ok && <em>se esperaba {readBits(ids('led'), r.out)}</em>}</li>
           ))}</ul>
           {b.phase === 'done' && good < b.results.length && <button onClick={() => onBuild(prompt)}>Pedir otro diseño</button>}
         </div>

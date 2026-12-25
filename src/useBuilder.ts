@@ -122,9 +122,10 @@ export function useBuilder({ nodes, edges, flow, memory, setNodes, setEdges }: B
       const spots = steps.map(x => plan.at[x.id]);
       const left = Math.min(...spots.map(p => p.x)), top = Math.min(...spots.map(p => p.y));
       const w = Math.max(...spots.map(p => p.x)) + PART.w - left, h = Math.max(...spots.map(p => p.y)) + PART.h - top;
-      const pad = 34, zoom = Math.min(1.25, (box.width - pad * 2) / w, (box.height - pad * 2) / h);
+      const pad = 34, bar = 34; // `bar`: franja inferior para los botones de zoom
+      const zoom = Math.min(1.25, (box.width - pad * 2) / w, (box.height - pad * 2 - bar) / h);
       const close = focus && zoom < .5 ? plan.at[focus] : undefined;
-      flow.setCenter(close ? close.x + PART.w / 2 : left + w / 2, close ? close.y + PART.h / 2 : top + h / 2, { zoom: close ? .72 : zoom, duration: calm ? 0 : 500 });
+      flow.setCenter(close ? close.x + PART.w / 2 : left + w / 2, close ? close.y + PART.h / 2 : top + h / 2 + bar / 2 / zoom, { zoom: close ? .72 : zoom, duration: calm ? 0 : 500 });
     });
     return () => cancelAnimationFrame(view);
   }, [flow, plan, phase, focus]);
