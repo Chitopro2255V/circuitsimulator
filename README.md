@@ -75,6 +75,8 @@ The Icarus and ngspice comparison scripts are not part of this repository.
 
 A second limit stops bursts within 10 minutes. The API key stays on the server, and the daily count stores no user text. These limits stop casual abuse; a spending cap on the API account is the real safeguard.
 
+The fixed instructions for building circuits and explaining Verilog use [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching): a request within 5 minutes of the last one rereads them for 0.05 (Sonnet) or 0.1 (Haiku) times the normal input price. The first request pays 1.25 times to store them. The tutor's prompt is below the 512-token minimum, so it is never cached. Each request logs its token counts (`uso`) in Vercel.
+
 ## Run it locally
 
 You need Node.js.

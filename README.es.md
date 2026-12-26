@@ -67,6 +67,8 @@ Un circuito construido con IA admite hasta 40 piezas, contando entradas y LEDs.
 | Explicar Verilog | 15 | 30 | `LIMIT_VERILOG` |
 | Tutor | 15 | 40 | `LIMIT_EXPLAIN` |
 
+**Caché de instrucciones** (`fixed()` en `api/_shared.ts`). Las instrucciones fijas de Construir con IA y de Explicar Verilog se guardan 5 minutos en la API de Claude. Releerlas cuesta 0.05 (Sonnet) o 0.1 (Haiku) veces el precio normal de entrada; guardarlas, 1.25 veces. El tutor no llega al mínimo de 512 tokens, así que no usa caché. Cada petición deja su consumo en los registros de Vercel, en una línea `uso`: `entrada` (a precio normal), `guardado`, `leido` y `salida`.
+
 **Verilog** (`src/verilog.ts`). `toVerilog()` escribe el circuito y `fromVerilog()` lo lee. Ambos son código propio y determinista, sin IA, y las pruebas comparan la tabla de verdad antes y después de ir y volver. Cada línea guarda qué piezas describe, por eso el panel puede señalarlas en el tablero. Para explicar el código (`api/verilog.ts`), el navegador envía el circuito y el servidor genera el Verilog por su cuenta.
 
 Lo que puede dibujar:
