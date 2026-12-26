@@ -66,26 +66,39 @@ export async function spentToday(request: Request, task: keyof typeof DAILY, wha
 export const text = (description: string) => ({ type: 'string', description });
 export const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 
+/**
+ * Las instrucciones fijas de una petición, marcadas para que la API las guarde 5 minutos: releerlas cuesta
+ * 0.05 (Sonnet) o 0.1 (Haiku) veces lo normal, y guardarlas 1.25. Lo que cambia en cada petición va en `messages`, que se lee después.
+ * Con menos de 512 tokens la API ignora la marca, sin error ni costo extra.
+ */
+export const fixed = (text: string) => [{ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const } }];
+
+interface Usage { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }
+/** Para seguir el costo en los registros de Vercel. `entrada` no incluye lo guardado en caché ni lo leído de ella. */
+export const logUse = (task: string, model: string, u: Usage) => console.log('uso', JSON.stringify({
+  task, model, entrada: u.input_tokens, guardado: u.cache_creation_input_tokens ?? 0, leido: u.cache_read_input_tokens ?? 0, salida: u.output_tokens,
+}));
+
 /** Un error cuyo mensaje se le puede mostrar al usuario. */
 class Shown extends Error {}
 type Source = ReturnType<Anthropic['beta']['messages']['stream']>;
 
-async function* textOf(source: Source) {
+async function* textOf(source: Source, task: string) {
   for await (const event of source) if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text;
   const { stop_reason, model, usage } = await source.finalMessage();
-  console.log('uso', JSON.stringify({ model, entrada: usage.input_tokens, salida: usage.output_tokens })); // para seguir el costo en los registros de Vercel
+  logUse(task, model, usage);
   if (stop_reason === 'refusal') throw new Shown('La IA no puede ayudar con esa petición.');
   if (stop_reason !== 'end_turn') throw new Error(`Respuesta incompleta: ${stop_reason}`);
 }
 
 /** Reenvía al navegador, un mensaje por línea, lo que `run` va sacando de la respuesta del modelo. */
-export function relay<E>(request: Request, source: Source, broken: string, run: (chunks: AsyncIterable<string>, send: (e: E | { type: 'error'; error: string }) => void) => Promise<void>) {
+export function relay<E>(request: Request, task: string, source: Source, broken: string, run: (chunks: AsyncIterable<string>, send: (e: E | { type: 'error'; error: string }) => void) => Promise<void>) {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (e: unknown) => controller.enqueue(encoder.encode(JSON.stringify(e) + '\n'));
       try {
-        await run(textOf(source), send);
+        await run(textOf(source, task), send);
       } catch (e) {
         if (request.signal.aborted || source.aborted) return;
         console.error(e);

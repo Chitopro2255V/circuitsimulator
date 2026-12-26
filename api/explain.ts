@@ -4,7 +4,7 @@ import { across, advance, compile, hazards, nameParts, PINS, REST, settle, showV
 import { ANALOG_CHALLENGES } from '../src/analogBoards.js';
 import { isClocked, isInput, labelParts, truthTable, type Gate, type Wire } from '../src/engine.js';
 import { modelFor, quick } from './_models.js';
-import { fail, limiter, NO_KEY, spentToday, validBoard } from './_shared.js';
+import { fail, fixed, limiter, logUse, NO_KEY, spentToday, validBoard } from './_shared.js';
 
 const bits = (b: boolean[]) => b.map(Number).join('');
 const tooMany = limiter(15);
@@ -82,12 +82,13 @@ async function answer(key: string, prompt: string, subject: string, hint: boolea
       model,
       max_tokens: 2000,
       ...quick(model),
-      system: `Eres un tutor de ${subject}. Responde en español, en texto plano y en máximo 4 frases. `
-        + (hint ? 'Da una sola pista que acerque al estudiante; no des la solución completa.' : task),
+      system: fixed(`Eres un tutor de ${subject}. Responde en español, en texto plano y en máximo 4 frases. `
+        + (hint ? 'Da una sola pista que acerque al estudiante; no des la solución completa.' : task)),
       messages: [{ role: 'user', content: prompt }],
     }),
   });
   if (!response.ok) return fail('El tutor no está disponible ahora.', 502);
-  const data = await response.json() as { content: { type: string; text?: string }[] };
+  const data = await response.json() as { content: { type: string; text?: string }[]; model: string; usage?: Parameters<typeof logUse>[2] };
+  if (data.usage) logUse('explain', data.model, data.usage);
   return Response.json({ text: data.content.filter(b => b.type === 'text').map(b => b.text).join('') });
 }

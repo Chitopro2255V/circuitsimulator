@@ -6,7 +6,7 @@ import { stepReader } from '../src/build.js';
 import { isInput, type Gate, type Wire } from '../src/engine.js';
 import { toVerilog, type NoteEvent } from '../src/verilog.js';
 import { modelFor, quick } from './_models.js';
-import { fail, limiter, NO_KEY, object, relay, spentToday, text, validBoard } from './_shared.js';
+import { fail, fixed, limiter, NO_KEY, object, relay, spentToday, text, validBoard } from './_shared.js';
 
 const MAX_LINES = 120;
 const SCHEMA = object({
@@ -46,10 +46,10 @@ export async function POST(request: Request) {
     max_tokens: 12000,
     ...quick(model),
     output_config: { format: { type: 'json_schema', schema: SCHEMA } },
-    system: SYSTEM,
+    system: fixed(SYSTEM),
     messages: [{ role: 'user', content: code.flatMap((line, i) => (line ? `${i + 1}: ${line}` : [])).join('\n') }],
   });
-  return relay<NoteEvent>(request, stream, 'La explicación quedó a medias. Intenta de nuevo.', async (chunks, send) => {
+  return relay<NoteEvent>(request, 'verilog', stream, 'La explicación quedó a medias. Intenta de nuevo.', async (chunks, send) => {
     const reader = stepReader<{ n: number; text: string }>();
     for await (const chunk of chunks) {
       const { head, steps } = reader.push(chunk);

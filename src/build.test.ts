@@ -124,6 +124,22 @@ describe('POST /api/build', () => {
     expect(String((fake.mock.calls[0][1] as RequestInit).body)).toContain('un latch SR');
   });
 
+  it('manda idénticas las instrucciones que se guardan en caché, y al final lo que cambia', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sent = [];
+    for (const prompt of ['un latch SR', 'un sumador']) {
+      const { fake } = await call({ prompt }, sse(JSON.stringify(reply)));
+      sent.push(JSON.parse(String((fake.mock.calls[0][1] as RequestInit).body)));
+    }
+    const [a, b] = sent;
+    expect(a.system).toHaveLength(1);
+    expect(a.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect({ ...a, messages: 0 }).toEqual({ ...b, messages: 0 });
+    expect(a.messages).toEqual([{ role: 'user', content: 'un latch SR' }]);
+    expect(log.mock.calls.filter(c => c[0] === 'uso').map(c => JSON.parse(c[1]))).toEqual(Array(2).fill({ task: 'build', model: 'x', entrada: 1, guardado: 0, leido: 0, salida: 9 }));
+    log.mockRestore();
+  });
+
   it('no gasta llamadas en peticiones inválidas', async () => {
     for (const prompt of [undefined, '', 'x'.repeat(301), { a: 1 }]) {
       const { status, fake } = await call({ prompt });

@@ -4,7 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { MAX_PARTS, PART_KINDS, stepReader, validCircuit, validStep, type BuildEvent, type Step, type Test } from '../src/build.js';
 import { isInput } from '../src/engine.js';
 import { modelFor } from './_models.js';
-import { fail, limiter, NO_KEY, object, relay, spentToday, text } from './_shared.js';
+import { fail, fixed, limiter, NO_KEY, object, relay, spentToday, text } from './_shared.js';
 
 const MAX_TEXT = 300;
 
@@ -65,11 +65,11 @@ export async function POST(request: Request) {
     // Si un filtro de seguridad rechaza la petición por error, la API la reintenta con otro modelo. Haiku no lo admite.
     ...(!model.includes('haiku') && { betas: ['server-side-fallback-2026-07-01' as const], fallbacks: 'default' as const }),
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-    system: SYSTEM,
+    system: fixed(SYSTEM),
     messages: [{ role: 'user', content: prompt.trim() }],
   });
 
-  return relay<BuildEvent>(request, stream, 'La IA dejó el circuito a medias. Intenta de nuevo.', async (chunks, send) => {
+  return relay<BuildEvent>(request, 'build', stream, 'La IA dejó el circuito a medias. Intenta de nuevo.', async (chunks, send) => {
     const reader = stepReader(), steps: Step[] = [];
     for await (const chunk of chunks) {
       const { head, steps: fresh } = reader.push(chunk);
