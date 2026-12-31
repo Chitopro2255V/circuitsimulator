@@ -84,8 +84,11 @@ tr.now td:first-child { border-radius: 5px 0 0 5px; } tr.now td:last-child { bor
 .react-flow__handle { width: 11px; height: 11px; background: var(--board); border: 2.5px solid var(--idle); transition: border-color .15s; }
 .react-flow__handle:hover { border-color: var(--accent); }
 .react-flow__edge-path, .react-flow__connection-path { stroke: var(--idle); stroke-width: 2.5; }
-.react-flow__edge.selected .react-flow__edge-path, .react-flow__connection-path { stroke: var(--accent); }
+.react-flow__connection-path { stroke: var(--accent); }
 .react-flow__edge.live .react-flow__edge-path { stroke: var(--live); stroke-width: 3.5; filter: drop-shadow(0 0 4px #ffb34799); }
+.react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent); stroke-width: 4; filter: none; } /* después de .live: un cable encendido también muestra que está elegido */
+@media (pointer: coarse) { .react-flow__edge-interaction { stroke-width: 40; } } /* más fácil de atinar con el dedo */
+.erase { padding: 7px 14px; font-size: .95rem; border-color: var(--accent); }
 .react-flow__controls { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; box-shadow: none; }
 .react-flow__controls button { width: 30px; height: 30px; padding: 8px; background: var(--panel); border: 0; border-radius: 0; }
 .react-flow__controls svg { fill: var(--text); stroke: none; }

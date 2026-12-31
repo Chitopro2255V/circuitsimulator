@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { pickNearest } from './nearest';
 import { Background, ConnectionMode, Controls, getViewportForBounds, Panel, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { across, hazards, nameParts, readValue, showValue, validAnalog, VALUES, valueOf, wireAmps, type Link, type Part, type PartKind } from './analog';
 import { ANALOG_CHALLENGES, EXAMPLES, type AnalogChallenge, type Board, type Example, type Placed } from './analogBoards';
@@ -124,6 +125,7 @@ export default function Analog({ active, brand, incoming }: Props) {
   const erase = (id: string) => { setNodes(ns => ns.filter(n => n.id !== id)); setEdges(es => es.filter(e => e.source !== id && e.target !== id)); };
 
   const picked = nodes.filter(n => n.selected), chosen = picked.length === 1 ? parts.find(p => p.id === picked[0].id) : undefined;
+  const cut = picked.length ? [] : edges.filter(e => e.selected);
   const flows = current ? wireAmps(net, current) : [], volts = current ? Object.values(current.volts) : [];
   const tags = new Map<number, string>(); // un letrero de voltaje por nodo, en su primer cable
   if (showVolts) links.forEach((l, i) => { const n = net.node.get(`${l.source}.${l.sourceHandle}`); if (n !== undefined && !tags.has(n)) tags.set(n, edges[i].id); });
@@ -183,7 +185,7 @@ export default function Analog({ active, brand, incoming }: Props) {
         </nav>
         <div className="stage" ref={stage}>
           <ReactFlow nodes={hot ? nodes.map(n => (n.id === hot ? { ...n, className: 'hot' } : n)) : nodes} edges={edges} nodeTypes={partTypes} edgeTypes={wireTypes} minZoom={.2} zIndexMode="manual"
-            connectionMode={ConnectionMode.Loose} connectionRadius={28} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} onInit={setFlow}
+            connectionMode={ConnectionMode.Loose} connectionRadius={28} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onEdgeClick={pickNearest(setEdges)} onConnect={connect} onInit={setFlow}
             onNodeClick={(_, n) => { if (n.type === 'switch') change(n.id, { on: !n.data.on }); }}
             onDrop={e => { e.preventDefault(); const k = e.dataTransfer.getData('part') as PartKind; if (flow && k in PART_NAMES) put(k, e.clientX, e.clientY); }} onDragOver={e => e.preventDefault()}
             deleteKeyCode={active ? ['Backspace', 'Delete'] : null} fitView fitViewOptions={{ maxZoom: 1.4, padding: .12 }}>
@@ -194,7 +196,8 @@ export default function Analog({ active, brand, incoming }: Props) {
           </ReactFlow>
           {chosen ? <Inspector key={chosen.id} part={chosen} name={names[chosen.id]} volts={current ? across(current, chosen) : 0} amps={current?.amps[chosen.id] ?? 0}
             onChange={d => change(chosen.id, d)} onTurn={() => change(chosen.id, { rot: ((picked[0].data.rot ?? 0) + 1) % 4 })} onDelete={() => erase(chosen.id)} />
-            : <p className="inspect note">Toca una pieza para cambiar su valor. Arrastra de un punto a otro para poner un cable.</p>}
+            : cut.length ? <div className="inspect"><h2>{cut.length > 1 ? `${cut.length} cables` : 'Cable'}</h2><button onClick={() => setEdges(es => es.filter(e => !cut.includes(e)))}>Borrar</button></div>
+            : <p className="inspect note">Toca una pieza para cambiar su valor o un cable para borrarlo. Arrastra de un punto a otro para poner un cable.</p>}
           {showScope && <Scope history={history} traces={traces} shown={shown ?? meters} onShown={setShown} running={running} resting={resting} onRun={() => setRunning(!running)} onReset={reset}
             speed={speed} onSpeed={setSpeed} onHot={setHot} onClose={() => { setShowScope(false); setHot(undefined); }} />}
         </div>

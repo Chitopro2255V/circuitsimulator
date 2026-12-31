@@ -9,6 +9,7 @@ import { fromVerilog, toVerilog } from './verilog';
 import { VerilogPanel } from './VerilogPanel';
 import { Waves, type Signal } from './WavesPanel';
 import { record, type History } from './waves';
+import { pickNearest } from './nearest';
 import type { Incoming } from './AnalogApp';
 
 const Inside = lazy(() => import('./Inside').then(m => ({ default: m.Inside })));
@@ -245,6 +246,9 @@ export default function App({ active, brand, onAnalog }: Props) {
     setInside({ kind, name: `${NAMES[kind]} ${written?.nets[id] ?? g.name ?? ''}`.trim(), on });
   };
 
+  // En un teléfono no hay tecla Supr: lo elegido se borra con un botón.
+  const picked = { nodes: nodes.filter(n => n.selected), edges: edges.filter(e => e.selected) };
+
   const isEnd = (k: Kind) => isInput({ kind: k }) || k === 'led';
   const tile = (k: Kind) => (
     <button key={k} draggable onDragStart={e => e.dataTransfer.setData('kind', k)} onClick={() => add(k)}>
@@ -282,12 +286,15 @@ export default function App({ active, brand, onAnalog }: Props) {
         <div className="stage">
         <ReactFlow nodes={(verilog || waves) && lit.length ? nodes.map(n => (lit.includes(n.id) ? { ...n, className: `${n.className ?? ''} hot` } : n)) : nodes} edges={edges.map(e => ({ ...e, animated: !!values[signal(e)] && e.className !== 'fresh', className: `${e.className ?? ''} ${values[signal(e)] ? 'live' : ''}` }))}
           nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.15}
-          nodeDragThreshold={6} nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeMouseEnter={(_, n) => setHot([n.id])} onNodeMouseLeave={() => setHot([])} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+          nodeDragThreshold={6} nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeMouseEnter={(_, n) => setHot([n.id])} onNodeMouseLeave={() => setHot([])} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onEdgeClick={pickNearest(setEdges)} elevateEdgesOnSelect={false} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
           deleteKeyCode={builder.busy || !active || inside ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
           <Background gap={24} size={2} color="var(--line)" />
           <Controls orientation="horizontal" />
           <BuildOverlay builder={builder} nodes={nodes} />
+          {!builder.busy && !!(picked.nodes.length || picked.edges.length) && <Panel position="top-right">
+            <button className="erase" aria-label={picked.nodes.length ? 'Borrar pieza' : 'Borrar cable'} onClick={() => flow?.deleteElements(picked)}>Borrar</button>
+          </Panel>}
           {solved && <Panel position="top-center" className="win">¡Reto superado!</Panel>}
           {!stable && <Panel position="bottom-center" className="win warn">Este circuito oscila: revisa los bucles.</Panel>}
         </ReactFlow>
