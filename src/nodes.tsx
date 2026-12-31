@@ -62,10 +62,10 @@ function GateNode({ id, type, data, selected }: NodeProps<CircuitNode>) {
       {onInside && (type === 'not' || type === 'nand') && <NodeToolbar isVisible={selected || close} offset={14}><button className="peek" onClick={() => onInside(id)}>Ver por dentro</button></NodeToolbar>}
       {labels[id] && <small>{labels[id]}</small>}
       {type === 'switch' ? (
-        <button className="lever nodrag" aria-label={`Interruptor ${labels[id]}`} aria-pressed={!!data.on}
+        <button className="lever" aria-label={`Interruptor ${labels[id]}`} aria-pressed={!!data.on}
           onClick={() => updateNodeData(id, { on: !data.on })}><i />{data.on ? '1' : '0'}</button>
       ) : type === 'clock' ? (
-        <button className="lever tick nodrag" aria-label={`Reloj ${labels[id]}: mover un flanco`} aria-pressed={!!data.on}
+        <button className="lever tick" aria-label={`Reloj ${labels[id]}: mover un flanco`} aria-pressed={!!data.on}
           onClick={() => updateNodeData(id, { on: !data.on })}><svg viewBox="-2 0 60 20" aria-hidden><path d={WAVE} /></svg>{data.on ? '1' : '0'}</button>
       ) : type === 'led' ? <div className="bulb" /> : <><GateSymbol kind={type} /><b>{type === 'dff' ? 'FF' : NAMES[type]} {nets[id] ?? data.name}</b></>}
       {type !== 'led' && <Handle type="source" position={Position.Right} />}

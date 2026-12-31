@@ -282,7 +282,7 @@ export default function App({ active, brand, onAnalog }: Props) {
         <div className="stage">
         <ReactFlow nodes={(verilog || waves) && lit.length ? nodes.map(n => (lit.includes(n.id) ? { ...n, className: `${n.className ?? ''} hot` } : n)) : nodes} edges={edges.map(e => ({ ...e, animated: !!values[signal(e)] && e.className !== 'fresh', className: `${e.className ?? ''} ${values[signal(e)] ? 'live' : ''}` }))}
           nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.15}
-          nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeMouseEnter={(_, n) => setHot([n.id])} onNodeMouseLeave={() => setHot([])} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+          nodeDragThreshold={6} nodesDraggable={!builder.busy} nodesConnectable={!builder.busy} onNodeMouseEnter={(_, n) => setHot([n.id])} onNodeMouseLeave={() => setHot([])} onNodeDragStart={(_, n, all) => unroute([n, ...all])} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
           onInit={setFlow} onDrop={onDrop} onDragOver={e => e.preventDefault()}
           deleteKeyCode={builder.busy || !active || inside ? null : ['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.3 }}>
           <Background gap={24} size={2} color="var(--line)" />
